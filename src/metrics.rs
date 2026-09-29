@@ -70,12 +70,17 @@ pub(crate) type ArcWorkerMetrics = Arc<WorkerMetrics>;
 pub(crate) struct MetricsAggregator {
     data_m: MainMetrics,
     data_w: Arc<Mutex<Vec<MetricsData>>>,
+    handoffs: Vec<tokio::sync::watch::Sender<()>>,
 }
 
 impl MetricsAggregator {
     pub fn collect(&self, id: usize, data: MetricsData) {
         let mut aggr = self.data_w.lock().unwrap();
         aggr[id] = data;
+    }
+
+    pub fn handoff_signal(&self, id: usize) -> tokio::sync::watch::Receiver<()> {
+        self.handoffs[id].subscribe()
     }
 
     fn format_metrics(&self) -> String {
@@ -149,7 +154,12 @@ impl MetricsAggregator {
         Self {
             data_m: MainMetrics::new(),
             data_w: Arc::new(Mutex::new(data)),
+            handoffs: (0..w_size).map(|_| tokio::sync::watch::channel(()).0).collect(),
         }
+    }
+
+    fn handoff(&self, id: usize) {
+        self.handoffs[id].send_replace(());
     }
 
     fn incr_spawn(&self, val: usize) {
@@ -324,6 +334,7 @@ pub(crate) fn spawn_local_collector(
         data: metrics,
         interval,
     };
+    let mut handoff = aggregator.get().handoff_signal(idx);
     runtime.spawn(async move {
         loop {
             tokio::select! {
@@ -332,6 +343,7 @@ pub(crate) fn spawn_local_collector(
                     collector.poll(&aggregator);
                 },
                 _ = sig.changed() => break,
+                _ = handoff.changed() => break,
             }
         }
         Python::attach(|_| drop(aggregator));

@@ -704,6 +704,20 @@ class MPServer(AbstractServer[WorkerProcess]):
     def _stop_ipc(self):
         self._ipc_sig.set()
 
+    def _handoff_metrics(self, idx):
+        prev = self._ipc[idx]
+        self._metrics.handoff(idx)
+
+        rx, tx = multiprocessing.Pipe(False)
+        rxd = os.dup(rx.fileno())
+        os.set_blocking(rxd, False)
+        handle = IPCReceiverHandle(idx, rxd)
+        handle.run(self._ipc_sig, self._metrics)
+        self._ipc[idx] = (handle, tx, rx)
+
+        prev[1].close()
+        prev[2].close()
+
     def _handle_rss_signal(self, spawn_target, target_loader):
         wpids = {wrk._id(): wrk for wrk in self.wrks}
         try:

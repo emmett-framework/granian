@@ -73,6 +73,7 @@ impl IPCReceiverHandle {
     ) {
         let pynone = py.None().into_any();
         let handle = pyself.clone_ref(py);
+        let mut handoff = metrics_aggregator.get().handoff_signal(handle.get().id);
         let metrics_aggregator = Arc::new(metrics_aggregator);
 
         std::thread::spawn(move || {
@@ -105,6 +106,7 @@ impl IPCReceiverHandle {
                             }
                         } => {},
                         _ = pyrx.changed() => break,
+                        _ = handoff.changed() => break,
                     }
                 }
 
