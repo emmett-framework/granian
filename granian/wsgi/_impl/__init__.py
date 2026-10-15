@@ -1,4 +1,3 @@
-import os
 import sys
 from typing import Any
 
@@ -42,19 +41,16 @@ def _build_access_logger(fmt):
 
 
 def _build_basic_environ(scope_opts):
-    basic_env: dict[str, Any] = dict(os.environ)
-    basic_env.update(
-        {
-            'GATEWAY_INTERFACE': 'CGI/1.1',
-            'SCRIPT_NAME': scope_opts.get('url_path_prefix') or '',
-            'SERVER_SOFTWARE': 'Granian',
-            'wsgi.errors': sys.stderr,
-            #: this is not in PEP333, but you know, werkzeug..
-            'wsgi.input_terminated': True,
-            'wsgi.multiprocess': False,
-            'wsgi.multithread': True,
-            'wsgi.run_once': False,
-            'wsgi.version': (1, 0),
-        }
-    )
+    basic_env: dict[str, Any] = {
+        'GATEWAY_INTERFACE': 'CGI/1.1',
+        'SCRIPT_NAME': scope_opts.get('url_path_prefix') or '',
+        'SERVER_SOFTWARE': 'Granian',
+        'wsgi.errors': sys.stderr,
+        #: this is not in PEP333, but you know, werkzeug..
+        'wsgi.input_terminated': True,
+        'wsgi.multiprocess': False,
+        'wsgi.multithread': True,
+        'wsgi.run_once': False,
+        'wsgi.version': (1, 0),
+    }
     return basic_env
