@@ -141,7 +141,7 @@ impl MetricsAggregator {
         for items in &mut wrk {
             all.append(items);
         }
-        all.join("\n")
+        all.join("\n") + "\n"
     }
 }
 
