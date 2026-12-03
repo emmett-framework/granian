@@ -141,7 +141,7 @@ impl MetricsAggregator {
         for items in &mut wrk {
             all.append(items);
         }
-        all.join("\n")
+        all.join("\n") + "\n"
     }
 }
 
@@ -383,7 +383,7 @@ fn spawn_exporter(
                                     let data = exp.get().data();
                                     async move {
                                         let mut response = hyper::Response::new(http_body_util::Full::new(hyper::body::Bytes::from(data)));
-                                        response.headers_mut().append(hyper::header::CONTENT_TYPE, hyper::header::HeaderValue::from_static("text/plain"));
+                                        response.headers_mut().append(hyper::header::CONTENT_TYPE, hyper::header::HeaderValue::from_static("text/plain; version=0.0.4"));
                                         Ok::<hyper::Response<http_body_util::Full<hyper::body::Bytes>>, std::convert::Infallible>(
                                             response
                                         )
