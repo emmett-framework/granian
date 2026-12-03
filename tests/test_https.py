@@ -74,7 +74,7 @@ async def test_rsgi_ws_scope(rsgi_server, runtime_mode):
 
 @pytest.mark.asyncio
 async def test_tls_encrypted_key(rsgi_server):
-    async with rsgi_server('st', ws=False, tls='priv') as port:
+    async with rsgi_server('st', ws=False, tls='private') as port:
         res = httpx.get(f'https://localhost:{port}/info?test=true', verify=False)
 
     assert res.status_code == 200
