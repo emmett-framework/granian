@@ -20,7 +20,8 @@ impl ProcInfoCollector {
     fn new() -> Self {
         let sys = System::new_with_specifics(
             RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing().with_memory()),
-        );
+        )
+        .expect("unsupported platform");
         Self {
             sys: Arc::new(Mutex::new(sys)),
         }
@@ -49,7 +50,6 @@ impl ProcInfoCollector {
 }
 
 pub(crate) fn init_pymodule(module: &Bound<PyModule>) -> PyResult<()> {
-    sysinfo::set_open_files_limit(0);
     module.add_class::<ProcInfoCollector>()?;
 
     Ok(())
