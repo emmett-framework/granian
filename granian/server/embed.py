@@ -11,7 +11,7 @@ from .._granian import ASGIWorker, RSGIWorker, WorkerSignal
 from .._imports import dotenv
 from .._internal import load_env
 from .._types import SSLCtx
-from ..asgi import AsyncIOASGIApp, AsyncIOLifespanProtocol
+from ..asgi import impl as _asgi_impl
 from ..errors import ConfigurationError, FatalError
 from ..rsgi import impl as _rsgi_impl
 from ..rsgi._impl import _callbacks_from_target as _rsgi_cbs_from_target
@@ -213,7 +213,7 @@ class Server(AbstractServer[AsyncWorker]):
         ssl_ctx: SSLCtx,
         scope_opts: dict[str, Any],
     ):
-        app_builder = AsyncIOASGIApp(callback, loop, {}, scope_opts, log_access_fmt)
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, {}, scope_opts, log_access_fmt)
         fut = loop.create_future()
 
         def shutdown_glue():
@@ -267,8 +267,8 @@ class Server(AbstractServer[AsyncWorker]):
         ssl_ctx: SSLCtx,
         scope_opts: dict[str, Any],
     ):
-        lifespan_handler = AsyncIOLifespanProtocol(callback)
-        app_builder = AsyncIOASGIApp(callback, loop, lifespan_handler.state, scope_opts, log_access_fmt)
+        lifespan_handler = _asgi_impl.AsyncIOLifespanProtocol(callback)
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, lifespan_handler.state, scope_opts, log_access_fmt)
 
         await lifespan_handler.startup()
         if lifespan_handler.interrupt:

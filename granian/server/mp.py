@@ -20,7 +20,7 @@ from .._granian import (
 )
 from .._internal import load_env
 from .._types import SSLCtx
-from ..asgi import AsyncIOASGIApp, AsyncIOLifespanProtocol
+from ..asgi import impl as _asgi_impl
 from ..rsgi import impl as _rsgi_impl
 from ..rsgi._impl import _callbacks_from_target as _rsgi_cbs_from_target
 from ..wsgi import WSGIApp
@@ -138,7 +138,7 @@ class MPServer(AbstractServer[WorkerProcess]):
     ):
         from granian._signals import set_loop_signals
 
-        app_builder = AsyncIOASGIApp(callback, loop, {}, scope_opts, log_access_fmt)
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, {}, scope_opts, log_access_fmt)
         shutdown_event = set_loop_signals(loop)
         evp = asyncio.Event()
 
@@ -200,8 +200,8 @@ class MPServer(AbstractServer[WorkerProcess]):
     ):
         from granian._signals import set_loop_signals
 
-        lifespan_handler = AsyncIOLifespanProtocol(callback)
-        app_builder = AsyncIOASGIApp(callback, loop, lifespan_handler.state, scope_opts, log_access_fmt)
+        lifespan_handler = _asgi_impl.AsyncIOLifespanProtocol(callback)
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, lifespan_handler.state, scope_opts, log_access_fmt)
         shutdown_event = set_loop_signals(loop)
         evp = asyncio.Event()
 

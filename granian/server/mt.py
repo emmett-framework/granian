@@ -8,7 +8,7 @@ from typing import Any
 from .._granian import ASGIWorker, RSGIWorker, WorkerSignal, WSGIWorker
 from .._loops import close_active_loop, loops
 from .._types import SSLCtx
-from ..asgi import AsyncIOASGIApp, AsyncIOLifespanProtocol
+from ..asgi import impl as _asgi_impl
 from ..errors import ConfigurationError, FatalError
 from ..rsgi import impl as _rsgi_impl
 from ..rsgi._impl import _callbacks_from_target as _rsgi_cbs_from_target
@@ -100,7 +100,7 @@ class MTServer(AbstractServer[WorkerThread]):
         scope_opts: dict[str, Any],
         metrics: Any,
     ):
-        app_builder = AsyncIOASGIApp(callback, loop, {}, scope_opts, log_access_fmt)
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, {}, scope_opts, log_access_fmt)
         evp = asyncio.Event()
 
         async def _main():
@@ -160,8 +160,8 @@ class MTServer(AbstractServer[WorkerThread]):
         scope_opts: dict[str, Any],
         metrics: Any,
     ):
-        lifespan_handler = AsyncIOLifespanProtocol(callback)
-        app_builder = AsyncIOASGIApp(callback, loop, lifespan_handler.state, scope_opts, log_access_fmt)
+        lifespan_handler = _asgi_impl.AsyncIOLifespanProtocol(callback)
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, lifespan_handler.state, scope_opts, log_access_fmt)
         evp = asyncio.Event()
 
         async def _main():
@@ -201,6 +201,127 @@ class MTServer(AbstractServer[WorkerThread]):
         serve(app_builder.build(bool(log_access_fmt)), loop, shutdown_event)
         loop.run_until_complete(_main())
         loop.run_until_complete(lifespan_handler.shutdown())
+
+    @staticmethod
+    @WorkerThread.wrap_target
+    def _spawn_asgi_tonio_colored_worker(
+        worker_id: int,
+        shutdown_event: Any,
+        callback: Any,
+        sock: Any,
+        loop: Any,
+        runtime_mode: RuntimeModes,
+        runtime_threads: int,
+        runtime_blocking_threads: int | None,
+        blocking_threads: int,
+        blocking_threads_idle_timeout: int,
+        pyruntime_threads: int,
+        backpressure: int,
+        http_mode: HTTPModes,
+        http1_settings: HTTP1Settings | None,
+        http2_settings: HTTP2Settings | None,
+        websockets: bool,
+        static_path: tuple[str, str, str | None] | None,
+        log_access_fmt: str | None,
+        ssl_ctx: SSLCtx,
+        scope_opts: dict[str, Any],
+        metrics: Any,
+    ):
+        app_builder = _asgi_impl.TonioColoredASGIApp(callback, {}, scope_opts, log_access_fmt)
+        evp = threading.Event()
+
+        def _main():
+            evp.wait()
+
+        def shutdown_glue():
+            evp.set()
+
+        shutdown_event.add_cb(shutdown_glue)
+
+        worker = ASGIWorker(
+            worker_id,
+            sock,
+            None,
+            runtime_threads,
+            runtime_blocking_threads,
+            1,
+            0,
+            backpressure,
+            http_mode,
+            http1_settings,
+            http2_settings,
+            websockets,
+            static_path,
+            *ssl_ctx,
+            metrics,
+        )
+        serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
+        serve(app_builder.build(bool(log_access_fmt)), None, shutdown_event)
+        _main()
+
+    @staticmethod
+    @WorkerThread.wrap_target
+    def _spawn_asgi_tonio_colored_lifespan_worker(
+        worker_id: int,
+        shutdown_event: Any,
+        callback: Any,
+        sock: Any,
+        loop: Any,
+        runtime_mode: RuntimeModes,
+        runtime_threads: int,
+        runtime_blocking_threads: int | None,
+        blocking_threads: int,
+        blocking_threads_idle_timeout: int,
+        pyruntime_threads: int,
+        backpressure: int,
+        http_mode: HTTPModes,
+        http1_settings: HTTP1Settings | None,
+        http2_settings: HTTP2Settings | None,
+        websockets: bool,
+        static_path: tuple[str, str, str | None] | None,
+        log_access_fmt: str | None,
+        ssl_ctx: SSLCtx,
+        scope_opts: dict[str, Any],
+        metrics: Any,
+    ):
+        lifespan_handler = _asgi_impl.TonioColoredLifespanProtocol(callback)
+        app_builder = _asgi_impl.TonioColoredASGIApp(callback, lifespan_handler.state, scope_opts, log_access_fmt)
+        evp = threading.Event()
+
+        def _main():
+            evp.wait()
+
+        def shutdown_glue():
+            evp.set()
+
+        shutdown_event.add_cb(shutdown_glue)
+
+        lifespan_handler.startup()
+        if lifespan_handler.interrupt:
+            logger.error('ASGI lifespan startup failed', exc_info=lifespan_handler.exc)
+            sys.exit(1)
+
+        worker = ASGIWorker(
+            worker_id,
+            sock,
+            None,
+            runtime_threads,
+            runtime_blocking_threads,
+            1,
+            0,
+            backpressure,
+            http_mode,
+            http1_settings,
+            http2_settings,
+            websockets,
+            static_path,
+            *ssl_ctx,
+            metrics,
+        )
+        serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
+        serve(app_builder.build(bool(log_access_fmt)), None, shutdown_event)
+        _main()
+        lifespan_handler.shutdown()
 
     @staticmethod
     @WorkerThread.wrap_target
@@ -582,8 +703,18 @@ class MTServer(AbstractServer[WorkerThread]):
             {
                 Interfaces.ASGI: {
                     PyRuntimes.asyncio: (self._spawn_asgi_asyncio_lifespan_worker, None),
+                    PyRuntimes.tonio_colored: (
+                        self._spawn_asgi_tonio_colored_lifespan_worker,
+                        (_tonio_runtime_hook_pre, _tonio_runtime_hook_post),
+                    ),
                 },
-                Interfaces.ASGINL: {PyRuntimes.asyncio: (self._spawn_asgi_asyncio_worker, None)},
+                Interfaces.ASGINL: {
+                    PyRuntimes.asyncio: (self._spawn_asgi_asyncio_worker, None),
+                    PyRuntimes.tonio_colored: (
+                        self._spawn_asgi_tonio_colored_worker,
+                        (_tonio_runtime_hook_pre, _tonio_runtime_hook_post),
+                    ),
+                },
                 Interfaces.RSGI: {
                     PyRuntimes.asyncio: (self._spawn_rsgi_asyncio_worker, None),
                     PyRuntimes.threading: (self._spawn_rsgi_sync_worker, None),
