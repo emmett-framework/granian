@@ -41,6 +41,7 @@ class Loops(StrEnum):
     rloop = 'rloop'
     uvloop = 'uvloop'
     winloop = 'winloop'
+    zuvloop = 'zuvloop'
 
 
 class SSLProtocols(StrEnum):

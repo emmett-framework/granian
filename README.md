@@ -118,6 +118,7 @@ Mind that Granian also provides several extra dependencies you might be interest
 - [rloop](https://pypi.org/project/rloop/)
 - [uvloop](https://pypi.org/project/uvloop/)
 - [winloop](https://pypi.org/project/winloop/)
+- [zuvloop](https://pypi.org/project/zuvloop/)
 
 You can combine the above extras to suit your needs, eg:
 
@@ -174,7 +175,7 @@ Options:
   --runtime-mode [auto|mt|st]     Runtime mode to use (single/multi threaded)
                                   [env var: GRANIAN_RUNTIME_MODE; default:
                                   (auto)]
-  --loop [auto|asyncio|rloop|uvloop|winloop]
+  --loop [auto|asyncio|rloop|uvloop|winloop|zuvloop]
                                   Event loop implementation  [env var:
                                   GRANIAN_LOOP; default: (auto)]
   --backlog INTEGER RANGE         Maximum number of connections to hold in
