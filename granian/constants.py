@@ -27,6 +27,7 @@ class RuntimeModes(StrEnum):
 
 class PyRuntimes(StrEnum):
     asyncio = 'asyncio'
+    gevent = 'gevent'
     tonio = 'tonio'
     tonio_colored = 'tonio-colored'
     tonio_gen = 'tonio-gen'

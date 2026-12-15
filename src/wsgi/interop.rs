@@ -123,16 +123,13 @@ pub(crate) fn call_http(
     body: body::Incoming,
 ) -> oneshot::Receiver<(u16, HeaderMap, HTTPResponseBody)> {
     let (tx, rx) = oneshot::channel();
-    let protocol = WSGIProtocol::new(tx);
     let body = WSGIBody::new(rt.clone(), body);
-    let body_stream = body.inner.clone();
+    let protocol = WSGIProtocol::new(rt.clone(), tx, body.inner.clone());
 
     rt.spawn_blocking(move |py| {
         if let Ok((proto, environ)) = build_wsgi(py, server_addr, client_addr, scheme, req, protocol, body) {
             app.get().handle_request(py, (proto, environ));
         }
-
-        _ = body_stream.blocking_lock().take();
     });
 
     rx

@@ -23,7 +23,7 @@ from .._types import SSLCtx
 from ..asgi import impl as _asgi_impl
 from ..rsgi import impl as _rsgi_impl
 from ..rsgi._impl import _callbacks_from_target as _rsgi_cbs_from_target
-from ..wsgi import WSGIApp
+from ..wsgi import impl as _wsgi_impl
 from ._runtimes import _trio_run
 from .common import (
     WORKERS_METHODS,
@@ -569,7 +569,7 @@ class MPServer(AbstractServer[WorkerProcess]):
     ):
         from granian._signals import set_sync_signals
 
-        app_builder = WSGIApp(callback, scope_opts, log_access_fmt)
+        app_builder = _wsgi_impl.ThreadingWSGIApp(callback, scope_opts, log_access_fmt)
         shutdown_event = set_sync_signals()
         evp = threading.Event()
 
@@ -600,6 +600,60 @@ class MPServer(AbstractServer[WorkerProcess]):
         serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
         serve(app_builder.build(bool(log_access_fmt)), loop, shutdown_event)
         _main()
+
+    @staticmethod
+    @WorkerProcess.wrap_target
+    def _spawn_wsgi_gevent_worker(
+        worker_id: int,
+        callback: Any,
+        sock: Any,
+        ipc: Any,
+        loop: Any,
+        runtime_mode: RuntimeModes,
+        runtime_threads: int,
+        runtime_blocking_threads: int | None,
+        blocking_threads: int,
+        blocking_threads_idle_timeout: int,
+        backpressure: int,
+        http_mode: HTTPModes,
+        http1_settings: HTTP1Settings | None,
+        http2_settings: HTTP2Settings | None,
+        websockets: bool,
+        static_path: tuple[str, str, str | None] | None,
+        log_access_fmt: str | None,
+        ssl_ctx: SSLCtx,
+        scope_opts: dict[str, Any],
+        metrics: Any,
+    ):
+        from gevent import get_hub
+
+        from granian._signals import set_sync_signals
+
+        hub = get_hub()
+        app_builder = _wsgi_impl.GeventWSGIApp(callback, hub, scope_opts, log_access_fmt)
+        shutdown_event = set_sync_signals()
+        stop = hub.loop.async_()
+        shutdown_event.add_cb(stop.send)
+
+        worker = WSGIWorker(
+            worker_id,
+            sock,
+            ipc,
+            runtime_threads,
+            runtime_blocking_threads,
+            1,
+            0,
+            backpressure,
+            http_mode,
+            http1_settings,
+            http2_settings,
+            static_path,
+            *ssl_ctx,
+            metrics,
+        )
+        serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
+        serve(app_builder.build(bool(log_access_fmt)), None, shutdown_event)
+        hub.wait(stop)
 
     def _init_shared_socket(self):
         super()._init_shared_socket()
@@ -752,6 +806,7 @@ class MPServer(AbstractServer[WorkerProcess]):
                     PyRuntimes.trio: (self._spawn_rsgi_trio_worker, None),
                 },
                 Interfaces.WSGI: {
+                    PyRuntimes.gevent: (self._spawn_wsgi_gevent_worker, None),
                     PyRuntimes.threading: (self._spawn_wsgi_worker, None),
                 },
             },

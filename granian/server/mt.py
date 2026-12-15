@@ -12,7 +12,7 @@ from ..asgi import impl as _asgi_impl
 from ..errors import ConfigurationError, FatalError
 from ..rsgi import impl as _rsgi_impl
 from ..rsgi._impl import _callbacks_from_target as _rsgi_cbs_from_target
-from ..wsgi import WSGIApp
+from ..wsgi import impl as _wsgi_impl
 from ._runtimes import _tonio_runtime_hook_post, _tonio_runtime_hook_pre, _trio_run
 from .common import (
     WORKERS_METHODS,
@@ -761,7 +761,7 @@ class MTServer(AbstractServer[WorkerThread]):
         scope_opts: dict[str, Any],
         metrics: Any,
     ):
-        app_builder = WSGIApp(callback, scope_opts, log_access_fmt)
+        app_builder = _wsgi_impl.ThreadingWSGIApp(callback, scope_opts, log_access_fmt)
         evp = threading.Event()
 
         def _main():
