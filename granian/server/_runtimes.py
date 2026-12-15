@@ -29,3 +29,23 @@ def _tonio_runtime_hook_pre(server):
 
 def _tonio_runtime_hook_post(server):
     server._pyruntime_event.set()
+
+
+def _trio_run(shutdown_event, init, serve, fini):
+    import trio
+
+    async def _main():
+        token = trio.lowlevel.current_trio_token()
+        evp = trio.Event()
+
+        def shutdown_glue():
+            token.run_sync_soon(evp.set)
+
+        shutdown_event.add_cb(shutdown_glue)
+
+        await trio.to_thread.run_sync(init)
+        serve()
+        await evp.wait()
+        await trio.to_thread.run_sync(fini)
+
+    trio.run(_main)

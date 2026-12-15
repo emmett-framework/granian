@@ -31,6 +31,7 @@ class PyRuntimes(StrEnum):
     tonio_colored = 'tonio-colored'
     tonio_gen = 'tonio-gen'
     threading = 'threading'
+    trio = 'trio'
 
 
 class Loops(StrEnum):

@@ -3,3 +3,4 @@ from ._impl._tonio_colored import (
     TonioColoredASGIApp as TonioColoredASGIApp,
     TonioColoredLifespanProtocol as TonioColoredLifespanProtocol,
 )
+from ._impl._trio import TrioASGIApp as TrioASGIApp, TrioLifespanProtocol as TrioLifespanProtocol
