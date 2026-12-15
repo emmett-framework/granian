@@ -12,20 +12,21 @@ from contextlib import contextmanager
 
 CPU = multiprocessing.cpu_count()
 WRK_CONCURRENCIES = [64, 128, 256, 512]
+WRK_THREADS = 4
 WS_CONCURRENCIES = [(8, 20_000), (16, 10_000), (32, 5000), (64, 2500)]
 
 APPS = {
     'asgi': (
         'granian --interface asgi --log-level warning --backlog 2048 '
-        '{wsmode}--http {http} --loop {loop} --task-impl {timpl} '
+        '{wsmode}--http {http} --loop {loop} '
         '--workers {procs} --runtime-threads {threads}{bthreads} '
         '--runtime-mode {thmode} {app}.asgi:app'
     ),
     'rsgi': (
         'granian --interface rsgi --log-level warning --backlog 2048 '
-        '{wsmode}--http {http} --loop {loop} --task-impl {timpl} '
+        '{wsmode}--http {http} --loop {loop} '
         '--workers {procs} --runtime-threads {threads}{bthreads} '
-        '--runtime-mode {thmode} {app}.rsgi:app'
+        '--runtime-mode {thmode} {app}.rsgi_asyncio:app'
     ),
     'wsgi': (
         'granian --interface wsgi --log-level warning --backlog 2048 '
@@ -64,7 +65,6 @@ def app(
     bthreads=None,
     thmode=None,
     loop='uvloop',
-    timpl='asyncio',
     http='1',
     ws=False,
     app_path='app',
@@ -83,7 +83,6 @@ def app(
         bthreads=bthreads,
         thmode=thmode,
         loop=loop,
-        timpl=timpl,
         http=http,
         wsmode=wsmode,
     )
@@ -101,6 +100,7 @@ def wrk(duration, concurrency, endpoint, post=None, h2=False):
         '--no-tui',
         f'-c {concurrency}',
         f'-z {duration}s',
+        f'--worker-threads {WRK_THREADS}',
         '--output-format json',
     ]
     if h2:
@@ -296,17 +296,6 @@ def loops():
     return results
 
 
-def task_impl():
-    results = {}
-    with app('asgi', loop='asyncio', timpl='asyncio'):
-        results['asyncio get 10KB'] = benchmark('b10k', concurrencies=[128])
-        results['asyncio echo 10KB (iter)'] = benchmark('echoi', concurrencies=[128], post=10 * 1024)
-    with app('asgi', loop='asyncio', timpl='rust'):
-        results['rust get 10KB'] = benchmark('b10k', concurrencies=[128])
-        results['rust echo 10KB (iter)'] = benchmark('echoi', concurrencies=[128], post=10 * 1024)
-    return results
-
-
 def vs_asgi():
     results = {}
     benches = {'get 10KB': ('b10k', {}), 'echo 10KB (iter)': ('echoi', {'post': 10 * 1024})}
@@ -412,7 +401,6 @@ def run():
         'http2': http2,
         'files': files,
         'loops': loops,
-        'task_impl': task_impl,
         'concurrency_p': concurrency_proc,
         'concurrency_t': concurrency_threads,
         'vs_asgi': vs_asgi,
@@ -431,7 +419,7 @@ def run():
         inp_benchmarks.extend(['concurrency_p', 'concurrency_t'])
     if 'asyncio' in inp_benchmarks:
         inp_benchmarks.remove('asyncio')
-        inp_benchmarks.extend(['loops', 'task_impl'])
+        inp_benchmarks.extend(['loops'])
     if 'vs' in inp_benchmarks:
         inp_benchmarks.remove('vs')
         inp_benchmarks.extend(['vs_asgi', 'vs_wsgi', 'vs_http2', 'vs_files', 'vs_io'])

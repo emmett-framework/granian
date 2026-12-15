@@ -1,10 +1,11 @@
+use hyper::body;
 use pyo3::{prelude::*, types::PyTracebackMethods};
 use std::{
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
 };
-use tokio::sync::{SetOnce, oneshot};
+use tokio::sync::{SetOnce, mpsc, oneshot};
 
 pub(crate) struct GuardedReceiver<T> {
     inner: oneshot::Receiver<T>,
@@ -39,6 +40,51 @@ impl<T> Drop for GuardedReceiver<T> {
         if !self.done {
             _ = self.guard.set(());
         }
+    }
+}
+
+pub(crate) struct ResponseBodyStream {
+    inner: mpsc::Receiver<anyhow::Result<body::Bytes>>,
+    closed: Arc<SetOnce<()>>,
+}
+
+impl Drop for ResponseBodyStream {
+    fn drop(&mut self) {
+        _ = self.closed.set(());
+    }
+}
+
+impl body::Body for ResponseBodyStream {
+    type Data = body::Bytes;
+    type Error = anyhow::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<body::Frame<Self::Data>, Self::Error>>> {
+        self.inner
+            .poll_recv(cx)
+            .map(|item| item.map(|data| data.map(body::Frame::data)))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_closed() && self.inner.is_empty()
+    }
+
+    fn size_hint(&self) -> body::SizeHint {
+        body::SizeHint::default()
+    }
+}
+
+impl ResponseBodyStream {
+    pub fn new(notify: Arc<SetOnce<()>>) -> (mpsc::Sender<anyhow::Result<body::Bytes>>, Self) {
+        //: chan capacity 2 (the actual number we need for pipelining) * 2 to have some "margin"
+        let (body_tx, body_rx) = mpsc::channel::<anyhow::Result<body::Bytes>>(4);
+        let slf = Self {
+            inner: body_rx,
+            closed: notify,
+        };
+        (body_tx, slf)
     }
 }
 

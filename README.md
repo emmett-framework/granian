@@ -81,7 +81,7 @@ Create an application your `main.py`:
 async def app(scope, proto):
     assert scope.proto == 'http'
 
-    proto.response_str(
+    proto.write_str(
         status=200,
         headers=[
             ('content-type', 'text/plain')
@@ -177,8 +177,6 @@ Options:
   --loop [auto|asyncio|rloop|uvloop|winloop]
                                   Event loop implementation  [env var:
                                   GRANIAN_LOOP; default: (auto)]
-  --task-impl [asyncio|rust]      Async task implementation to use  [env var:
-                                  GRANIAN_TASK_IMPL; default: (asyncio)]
   --backlog INTEGER RANGE         Maximum number of connections to hold in
                                   backlog  [env var: GRANIAN_BACKLOG; default:
                                   1024; x>=128]

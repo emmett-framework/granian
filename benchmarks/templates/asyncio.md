@@ -25,19 +25,3 @@ Comparison between different AsyncIO event loops on async protocols.
 {{ pass }}
 {{ pass }}
 {{ pass }}
-
-### Task implementation
-
-Comparison between Granian Rust AsyncIO task implementation and stdlib one on ASGI protocol.
-
-| Python version | Request | Total requests | RPS | avg latency | max latency |
-| --- | --- | --- | --- | --- | --- |
-{{ for pykey in ["310", "311"]: }}
-{{ _data = globals().get(f"datat{pykey}") }}
-{{ if not _data: }}
-{{ continue }}
-{{ for key, runs in _data.results["task_impl"].items(): }}
-{{ max_c, run = get_max_concurrency_run(runs) }}
-| {{ =_data.pyver }} | {{ =key }} (c{{ =max_c }}) | {{ =run["requests"]["total"] }} | {{ =run["requests"]["rps"] }} | {{ =fmt_ms(run["latency"]["avg"]) }} | {{ =fmt_ms(run["latency"]["max"]) }} |
-{{ pass }}
-{{ pass }}

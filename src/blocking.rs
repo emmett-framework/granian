@@ -56,7 +56,7 @@ impl BlockingRunner {
     }
 
     #[inline]
-    pub fn run<T>(&self, task: T) -> Result<(), channel::SendError<BlockingTask>>
+    pub fn run<T>(&self, task: T)
     where
         T: FnOnce(Python) + Send + 'static,
     {
@@ -65,7 +65,7 @@ impl BlockingRunner {
             Self::Pool(runner) => runner.run(task),
             Self::MetricsMono(runner) => runner.run(task),
             Self::MetricsPool(runner) => runner.run(task),
-            Self::Empty => Ok(()),
+            Self::Empty => {}
         }
     }
 }
@@ -88,11 +88,11 @@ impl BlockingRunnerMono<()> {
     }
 
     #[inline]
-    pub fn run<T>(&self, task: T) -> Result<(), channel::SendError<BlockingTask>>
+    pub fn run<T>(&self, task: T)
     where
         T: FnOnce(Python) + Send + 'static,
     {
-        self.queue.send(BlockingTask::new(task))
+        _ = self.queue.send(BlockingTask::new(task));
     }
 }
 
@@ -110,13 +110,13 @@ impl BlockingRunnerMono<metrics::ArcWorkerMetrics> {
     }
 
     #[inline]
-    pub fn run<T>(&self, task: T) -> Result<(), channel::SendError<BlockingTask>>
+    pub fn run<T>(&self, task: T)
     where
         T: FnOnce(Python) + Send + 'static,
     {
-        self.queue.send(BlockingTask::new(task)).map(|()| {
+        _ = self.queue.send(BlockingTask::new(task)).map(|()| {
             self.metrics.blocking_queue.fetch_add(1, atomic::Ordering::Relaxed);
-        })
+        });
     }
 }
 
@@ -177,18 +177,19 @@ impl BlockingRunnerPool<()> {
     }
 
     #[inline]
-    pub fn run<T>(&self, task: T) -> Result<(), channel::SendError<BlockingTask>>
+    pub fn run<T>(&self, task: T)
     where
         T: FnOnce(Python) + Send + 'static,
     {
         let threads = self.threads.load(atomic::Ordering::Relaxed).cast_signed();
-        self.queue.send(BlockingTask::new(task))?;
+        if self.queue.send(BlockingTask::new(task)).is_err() {
+            return;
+        }
         let idle = self.idle.load(atomic::Ordering::Relaxed).cast_signed();
         let overload = self.queue.len().cast_signed() - idle;
         if (overload > 0) && (threads < self.tmax.cast_signed()) {
             self.spawn_thread(threads.cast_unsigned());
         }
-        Ok(())
     }
 }
 
@@ -242,7 +243,7 @@ impl BlockingRunnerPool<metrics::ArcWorkerMetrics> {
     }
 
     #[inline]
-    pub fn run<T>(&self, task: T) -> Result<(), channel::SendError<BlockingTask>>
+    pub fn run<T>(&self, task: T)
     where
         T: FnOnce(Python) + Send + 'static,
     {
@@ -251,14 +252,15 @@ impl BlockingRunnerPool<metrics::ArcWorkerMetrics> {
             .blocking_threads
             .load(atomic::Ordering::Relaxed)
             .cast_signed();
-        self.queue.send(BlockingTask::new(task))?;
+        if self.queue.send(BlockingTask::new(task)).is_err() {
+            return;
+        }
         self.metrics.blocking_queue.fetch_add(1, atomic::Ordering::Relaxed);
         let idle = self.idle.load(atomic::Ordering::Relaxed).cast_signed();
         let overload = self.queue.len().cast_signed() - idle;
         if (overload > 0) && (threads < self.tmax.cast_signed()) {
             self.spawn_thread(threads.cast_unsigned());
         }
-        Ok(())
     }
 }
 

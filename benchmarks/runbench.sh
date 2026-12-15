@@ -62,12 +62,6 @@ mv ./results/data.json ./results/py314.json
 BENCHMARK_EXC_PREFIX=$(pwd)/.envs/.venv313/bin ./.envs/.venv313/bin/python benchmarks.py loops
 mv ./results/data.json ./results/loops.json
 
-# task-impl
-BENCHMARK_EXC_PREFIX=$(pwd)/.envs/.venv310/bin ./.envs/.venv310/bin/python benchmarks.py task_impl
-mv ./results/data.json ./results/ti_py310.json
-BENCHMARK_EXC_PREFIX=$(pwd)/.envs/.venv311/bin ./.envs/.venv311/bin/python benchmarks.py task_impl
-mv ./results/data.json ./results/ti_py311.json
-
 # concurrency
 BENCHMARK_EXC_PREFIX=$(pwd)/.envs/.venv313/bin ./.envs/.venv313/bin/python benchmarks.py concurrency
 mv ./results/data.json ./results/concurrency.json

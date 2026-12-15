@@ -4,7 +4,7 @@ __pycache__
 
 .idea/
 *.sublime-*
-.venv
+.venv*
 .vscode
 
 granian/*.so

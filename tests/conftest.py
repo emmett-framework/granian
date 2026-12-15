@@ -24,7 +24,6 @@ async def _server(
     ws=True,
     tls=False,
     tls_proto=None,
-    task_impl='asyncio',
     static_mount=False,
     static_rewrite=False,
 ):
@@ -35,7 +34,6 @@ async def _server(
         'loop': 'asyncio',
         'blocking_threads': 1,
         'runtime_mode': runtime_mode,
-        'task_impl': task_impl,
         'websockets': ws,
     }
     if tls:

@@ -25,17 +25,20 @@ class RuntimeModes(StrEnum):
     st = 'st'
 
 
+class PyRuntimes(StrEnum):
+    asyncio = 'asyncio'
+    tonio = 'tonio'
+    tonio_colored = 'tonio-colored'
+    tonio_gen = 'tonio-gen'
+    threading = 'threading'
+
+
 class Loops(StrEnum):
     auto = 'auto'
     asyncio = 'asyncio'
     rloop = 'rloop'
     uvloop = 'uvloop'
     winloop = 'winloop'
-
-
-class TaskImpl(StrEnum):
-    asyncio = 'asyncio'
-    rust = 'rust'
 
 
 class SSLProtocols(StrEnum):
