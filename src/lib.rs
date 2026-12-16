@@ -10,7 +10,6 @@ use pyo3::prelude::*;
 use std::sync::OnceLock;
 
 mod asgi;
-mod asyncio;
 mod blocking;
 mod conversion;
 mod files;
