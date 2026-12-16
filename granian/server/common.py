@@ -108,6 +108,8 @@ class AbstractServer(Generic[WT]):
         websockets: bool = True,
         backlog: int = 1024,
         backpressure: int | None = None,
+        backpressure_timeout: int = 1000,
+        backpressure_response: int = 503,
         http1_settings: HTTP1Settings | None = None,
         http2_settings: HTTP2Settings | None = None,
         log_enabled: bool = True,
@@ -176,6 +178,8 @@ class AbstractServer(Generic[WT]):
         self.websockets = websockets
         self.backlog = max(128, backlog)
         self.backpressure = max(1, backpressure or self.backlog // self.workers)
+        self.backpressure_timeout = backpressure_timeout
+        self.backpressure_response = backpressure_response
         self.blocking_threads = (
             blocking_threads
             if blocking_threads is not None
@@ -741,6 +745,14 @@ class AbstractServer(Generic[WT]):
         if self.blocking_threads_idle_timeout < 5 or self.blocking_threads_idle_timeout > 600:
             logger.error('Blocking threads idle timeout must be between 5 and 600 seconds')
             raise ConfigurationError('blocking_threads_idle_timeout')
+
+        if self.backpressure_timeout < 100 or self.backpressure_timeout > 10_000:
+            logger.error('Backpressure timeout must be between 100 and 10000 milliseconds')
+            raise ConfigurationError('backpressure_timeout')
+
+        if self.backpressure_response not in {429, 503, 524}:
+            logger.error('Backpressure response must be one of 429, 503, 524')
+            raise ConfigurationError('backpressure_response')
 
         if (
             sys.platform == 'linux'

@@ -52,6 +52,13 @@ pub(crate) fn response_500() -> HTTPResponse {
         .unwrap()
 }
 
+pub(crate) fn response_backpressure(status: hyper::StatusCode) -> HTTPResponse {
+    let mut builder = Response::builder().status(status);
+    let headers = builder.headers_mut().unwrap();
+    headers.insert(HK_SERVER, HV_SERVER);
+    builder.body(empty_body()).unwrap()
+}
+
 #[inline(always)]
 pub(crate) fn empty_body() -> HTTPResponseBody {
     http_body_util::Empty::<Bytes>::new().map_err(|e| match e {}).boxed()

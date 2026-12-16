@@ -140,6 +140,11 @@ impl RuntimeRef {
     pub fn close(&self) {
         self.sig.notify_waiters();
     }
+
+    #[inline]
+    pub fn blocking_len(&self) -> usize {
+        self.innerb.len()
+    }
 }
 
 impl JoinError for tokio::task::JoinError {

@@ -104,6 +104,8 @@ class Server(AbstractServer[AsyncWorker]):
         websockets: bool = True,
         backlog: int = 128,
         backpressure: int | None = None,
+        backpressure_timeout: int = 1000,
+        backpressure_response: int = 503,
         http1_settings: HTTP1Settings | None = None,
         http2_settings: HTTP2Settings | None = None,
         log_enabled: bool = True,
@@ -139,6 +141,8 @@ class Server(AbstractServer[AsyncWorker]):
             websockets=websockets,
             backlog=backlog,
             backpressure=backpressure,
+            backpressure_timeout=backpressure_timeout,
+            backpressure_response=backpressure_response,
             http1_settings=http1_settings,
             http2_settings=http2_settings,
             log_enabled=log_enabled,
@@ -178,7 +182,7 @@ class Server(AbstractServer[AsyncWorker]):
                 self.runtime_blocking_threads,
                 self.blocking_threads,
                 self.blocking_threads_idle_timeout,
-                self.backpressure,
+                (self.backpressure, self.backpressure_timeout, self.backpressure_response),
                 self.http,
                 self.http1_settings,
                 self.http2_settings,
@@ -203,7 +207,7 @@ class Server(AbstractServer[AsyncWorker]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -257,7 +261,7 @@ class Server(AbstractServer[AsyncWorker]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -319,7 +323,7 @@ class Server(AbstractServer[AsyncWorker]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -487,6 +491,14 @@ class Server(AbstractServer[AsyncWorker]):
         if self.blocking_threads_idle_timeout < 5 or self.blocking_threads_idle_timeout > 600:
             logger.error('Blocking threads idle timeout must be between 10 and 600 seconds')
             raise ConfigurationError('blocking_threads_idle_timeout')
+
+        if self.backpressure_timeout < 100 or self.backpressure_timeout > 10_000:
+            logger.error('Backpressure timeout must be between 100 and 10000 milliseconds')
+            raise ConfigurationError('backpressure_timeout')
+
+        if self.backpressure_response not in {429, 503, 524}:
+            logger.error('Backpressure response must be one of 429, 503, 524')
+            raise ConfigurationError('backpressure_response')
 
         cpus = multiprocessing.cpu_count()
         if self.runtime_threads > cpus:

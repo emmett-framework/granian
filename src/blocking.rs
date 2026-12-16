@@ -68,6 +68,17 @@ impl BlockingRunner {
             Self::Empty => {}
         }
     }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Mono(runner) => runner.queue.len(),
+            Self::Pool(runner) => runner.queue.len(),
+            Self::MetricsMono(runner) => runner.queue.len(),
+            Self::MetricsPool(runner) => runner.queue.len(),
+            Self::Empty => 0,
+        }
+    }
 }
 
 pub(crate) struct BlockingRunnerMono<M> {

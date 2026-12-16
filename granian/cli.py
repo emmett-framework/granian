@@ -175,7 +175,19 @@ def option(*param_decls: str, cls: type[click.Option] | None = None, **attrs: An
     '--backpressure',
     type=click.IntRange(1),
     show_default='backlog/workers',
-    help='Maximum number of requests to process concurrently (per worker)',
+    help='Maximum number of requests queued for the Python interpreter (per worker)',
+)
+@option(
+    '--backpressure-timeout',
+    type=click.IntRange(100, 10_000),
+    default=1000,
+    help='Sets a timeout (in milliseconds) for requests waiting on backpressure',
+)
+@option(
+    '--backpressure-response',
+    type=click.Choice(['429', '503', '524']),
+    default='503',
+    help='HTTP status code to respond with when the backpressure timeout expires',
 )
 @option(
     '--http1-buffer-size',
@@ -457,6 +469,8 @@ def cli(
     loop: Loops,
     backlog: int,
     backpressure: int | None,
+    backpressure_timeout: int,
+    backpressure_response: str,
     http1_buffer_size: int,
     http1_header_read_timeout: int,
     http1_keep_alive: bool,
@@ -544,6 +558,8 @@ def cli(
         websockets=websockets,
         backlog=backlog,
         backpressure=backpressure,
+        backpressure_timeout=backpressure_timeout,
+        backpressure_response=int(backpressure_response),
         http1_settings=HTTP1Settings(
             header_read_timeout=http1_header_read_timeout,
             keep_alive=http1_keep_alive,
