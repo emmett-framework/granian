@@ -3,11 +3,11 @@ import datetime
 import logging
 import logging.config
 import re
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class LogLevels(str, Enum):
+class LogLevels(StrEnum):
     critical = 'critical'
     error = 'error'
     warning = 'warning'

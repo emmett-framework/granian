@@ -179,7 +179,7 @@ async def timeout_n(scope, receive, send):
     await send(PLAINTEXT_RESPONSE)
     try:
         ret = await asyncio.wait_for(_inner(), None)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         ret = b'timeout'
     await send({'type': 'http.response.body', 'body': ret, 'more_body': False})
 
@@ -192,7 +192,7 @@ async def timeout_w(scope, receive, send):
     await send(PLAINTEXT_RESPONSE)
     try:
         ret = await asyncio.wait_for(_inner(), 1)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         ret = b'timeout'
     await send({'type': 'http.response.body', 'body': ret, 'more_body': False})
 

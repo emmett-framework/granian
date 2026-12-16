@@ -1,7 +1,7 @@
 from enum import Enum
 
 
-class StrEnum(str, Enum):
+class StrEnum(str, Enum):  # noqa: UP042
     def __str__(self) -> str:
         return str(self.value)
 
