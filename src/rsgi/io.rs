@@ -306,7 +306,7 @@ impl HTTPReader {
 pub(super) struct HTTPWriter {
     rt: RuntimeRef,
     stream: mpsc::Sender<anyhow::Result<body::Bytes>>,
-    aborted: atomic::AtomicBool,
+    aborted: Arc<atomic::AtomicBool>,
 }
 
 impl HTTPWriter {
@@ -314,33 +314,47 @@ impl HTTPWriter {
         Self {
             rt,
             stream,
-            aborted: atomic::AtomicBool::new(false),
+            aborted: Arc::new(atomic::AtomicBool::new(false)),
         }
     }
 
     #[inline(always)]
-    fn write<T>(&self, frame: T, cb_ok: Py<PyAny>, cb_err: Py<PyAny>) -> PyAbortHandle
+    fn write<T>(&self, py: Python, frame: T, cb_ok: Py<PyAny>, cb_err: Py<PyAny>) -> Option<PyAbortHandle>
     where
         bytes::Bytes: From<T>,
         T: Send + 'static,
     {
-        let cbg = PyDropGuard::new(self.rt.clone(), (cb_ok, cb_err));
-        let aborted = self.aborted.load(atomic::Ordering::Acquire);
-        let stream = self.stream.clone();
-        let task = self.rt.spawn(async move {
-            if !aborted && stream.send(Ok(frame.into())).await.is_ok() {
-                cbg.run(move |py, (cb_ok, cb_err)| {
-                    _ = cb_ok.call0(py);
-                    drop(cb_err);
+        if self.aborted.load(atomic::Ordering::Acquire) {
+            _ = cb_err.call0(py);
+            return None;
+        }
+
+        match self.stream.try_send(Ok(frame.into())) {
+            Ok(()) => None,
+            Err(mpsc::error::TrySendError::Full(frame)) => {
+                let cbg = PyDropGuard::new(self.rt.clone(), (cb_ok, cb_err));
+                let aborted = self.aborted.clone();
+                let stream = self.stream.clone();
+                let task = self.rt.spawn(async move {
+                    if !aborted.load(atomic::Ordering::Acquire) && stream.send(frame).await.is_ok() {
+                        cbg.run(move |py, (cb_ok, cb_err)| {
+                            _ = cb_ok.call0(py);
+                            drop(cb_err);
+                        });
+                        return;
+                    }
+                    cbg.run(move |py, (cb_ok, cb_err)| {
+                        _ = cb_err.call0(py);
+                        drop(cb_ok);
+                    });
                 });
-                return;
+                Some(PyAbortHandle::new(task.abort_handle()))
             }
-            cbg.run(move |py, (cb_ok, cb_err)| {
+            Err(_) => {
                 _ = cb_err.call0(py);
-                drop(cb_ok);
-            });
-        });
-        PyAbortHandle::new(task.abort_handle())
+                None
+            }
+        }
     }
 
     #[inline(always)]
@@ -349,26 +363,37 @@ impl HTTPWriter {
         bytes::Bytes: From<T>,
         T: Send + 'static,
     {
-        let aborted = self.aborted.load(atomic::Ordering::Acquire);
-        let stream = self.stream.clone();
-        crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
-            if !aborted && stream.send(Ok(frame.into())).await.is_ok() {
-                return crate::py::asyncio::FutureResultToPy::None;
+        if self.aborted.load(atomic::Ordering::Acquire) {
+            return crate::py::asyncio::err_future_into_asyncio(py, errors::error_stream!());
+        }
+
+        match self.stream.try_send(Ok(frame.into())) {
+            Ok(()) => crate::py::asyncio::empty_future_into_asyncio(py),
+            Err(mpsc::error::TrySendError::Full(frame)) => {
+                let aborted = self.aborted.clone();
+                let stream = self.stream.clone();
+
+                crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
+                    if !aborted.load(atomic::Ordering::Acquire) && stream.send(frame).await.is_ok() {
+                        return crate::py::asyncio::FutureResultToPy::None;
+                    }
+                    crate::py::asyncio::FutureResultToPy::Err(errors::error_stream!())
+                })
             }
-            crate::py::asyncio::FutureResultToPy::Err(errors::error_stream!())
-        })
+            Err(_) => crate::py::asyncio::err_future_into_asyncio(py, errors::error_stream!()),
+        }
     }
 }
 
 #[pymethods]
 impl HTTPWriter {
-    fn write_bytes(&self, data: Cow<[u8]>, cb_ok: Py<PyAny>, cb_err: Py<PyAny>) -> PyAbortHandle {
+    fn write_bytes(&self, py: Python, data: Cow<[u8]>, cb_ok: Py<PyAny>, cb_err: Py<PyAny>) -> Option<PyAbortHandle> {
         let bdata: Box<[u8]> = data.into();
-        self.write(bdata, cb_ok, cb_err)
+        self.write(py, bdata, cb_ok, cb_err)
     }
 
-    fn write_str(&self, data: String, cb_ok: Py<PyAny>, cb_err: Py<PyAny>) -> PyAbortHandle {
-        self.write(data, cb_ok, cb_err)
+    fn write_str(&self, py: Python, data: String, cb_ok: Py<PyAny>, cb_err: Py<PyAny>) -> Option<PyAbortHandle> {
+        self.write(py, data, cb_ok, cb_err)
     }
 
     fn abort(&self) -> bool {

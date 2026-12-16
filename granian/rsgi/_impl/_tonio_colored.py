@@ -196,19 +196,16 @@ class TonioColoredRSGIHTTPWriter(_HTTPWriterWrapper):
         event = tonio.Event()
         ret = tonio.Result()
 
-        def _ok():
-            event.set()
-
         def _err():
             ret.store(True)
             event.set()
 
-        cancel = method(data, _ok, _err)
-        try:
-            await event.wait()
-        except _TonioCancelled:
-            cancel()
-            raise
+        if (cancel := method(data, event.set, _err)) is not None:
+            try:
+                await event.wait()
+            except _TonioCancelled:
+                cancel()
+                raise
 
         if ret.fetch():
             raise RSGIProtocolClosed

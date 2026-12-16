@@ -28,33 +28,33 @@ from . import (
 
 
 try:
-    from outcome import Value as _Value
     from trio import lowlevel as _trio
 except ImportError:
-    _Value = None
     _trio = None
 
 
 def _waiter():
     task = _trio.current_task()
-    run_sync_soon = _trio.current_trio_token().run_sync_soon
-    aborted = False
+    waiting = False
 
-    # NOTE: aborting the operation doesn't retract a callback that was already scheduled
-    def _wake(ok, *vals):
-        if not aborted:
-            _trio.reschedule(task, _Value(vals if ok else None))
+    # NOTE: the callback might run before the task waits (and thus it won't), or after it got cancelled
+    def _wake():
+        if waiting:
+            _trio.reschedule(task)
 
     def wait(cancel):
+        nonlocal waiting
+        waiting = True
+
         def _abort(_):
-            nonlocal aborted
-            aborted = True
+            nonlocal waiting
+            waiting = False
             cancel()
             return _trio.Abort.SUCCEEDED
 
         return _trio.wait_task_rescheduled(_abort)
 
-    return partial(run_sync_soon, _wake, True), partial(run_sync_soon, _wake, False), wait
+    return partial(_trio.current_trio_token().run_sync_soon, _wake), wait
 
 
 class TrioRSGIApp(_App):
@@ -116,18 +116,26 @@ class TrioRSGIHTTPProtocol(_HTTPProtocolWrapper):
     __slots__ = []
 
     async def watch(self) -> None:
-        ok, _, wait = _waiter()
-        if (cancel := self._inner.watch(ok)) is None:
+        wake, wait = _waiter()
+        if (cancel := self._inner.watch(wake)) is None:
             return
         await wait(cancel)
 
     async def read(self) -> bytes:
-        ok, err, wait = _waiter()
-        if (cancel := self._inner.read(ok, err)) is None:
+        wake, wait = _waiter()
+        ret = []
+
+        def _ok(data):
+            ret.append(data)
+            wake()
+
+        if (cancel := self._inner.read(_ok, wake)) is None:
             raise RSGIProtocolError
-        if (res := await wait(cancel)) is None:
+        await wait(cancel)
+
+        if not ret:
             raise RSGIReadError
-        return res[0]
+        return ret[0]
 
     def reader(self) -> TrioRSGIHTTPReader:
         return TrioRSGIHTTPReader(self._inner.reader())
@@ -143,17 +151,33 @@ class TrioRSGIHTTPReader:
         self._inner = inner
 
     async def read(self) -> tuple[bytes, bool]:
-        ok, err, wait = _waiter()
-        if (res := await wait(self._inner.read(ok, err))) is None:
+        wake, wait = _waiter()
+        ret = []
+
+        def _ok(*vals):
+            ret.append(vals)
+            wake()
+
+        await wait(self._inner.read(_ok, wake))
+
+        if not ret:
             raise RSGIReadError
-        return res
+        return ret[0]
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
+        ret = []
+
+        def _ok(*vals):
+            ret.append(vals)
+            wake()
+
         while True:
-            ok, err, wait = _waiter()
-            if (res := await wait(self._inner.read(ok, err))) is None:
+            wake, wait = _waiter()
+            await wait(self._inner.read(_ok, wake))
+
+            if not ret:
                 raise RSGIReadError
-            data, eof = res
+            data, eof = ret.pop()
             yield data
 
             if eof:
@@ -164,8 +188,17 @@ class TrioRSGIHTTPWriter(_HTTPWriterWrapper):
     __slots__ = []
 
     async def _write(self, method, data) -> None:
-        ok, err, wait = _waiter()
-        if await wait(method(data, ok, err)) is None:
+        wake, wait = _waiter()
+        failed = False
+
+        def _err():
+            nonlocal failed
+            failed = True
+            wake()
+
+        if (cancel := method(data, wake, _err)) is not None:
+            await wait(cancel)
+        if failed:
             raise RSGIProtocolClosed
 
     def write_bytes(self, data) -> Awaitable[None]:
@@ -179,10 +212,19 @@ class TrioRSGIWebsocketProtocol(_WebsocketProtocolWrapper):
     __slots__ = []
 
     async def accept(self) -> tuple[TrioRSGIWebsocketReader, TrioRSGIWebsocketWriter]:
-        ok, err, wait = _waiter()
-        if (res := await wait(self._inner.accept(ok, err))) is None:
+        wake, wait = _waiter()
+        ret = []
+
+        def _ok(*vals):
+            ret.append(vals)
+            wake()
+
+        await wait(self._inner.accept(_ok, wake))
+
+        if not ret:
             raise RSGIProtocolError
-        return TrioRSGIWebsocketReader(res[0]), TrioRSGIWebsocketWriter(res[1])
+        reader, writer = ret[0]
+        return TrioRSGIWebsocketReader(reader), TrioRSGIWebsocketWriter(writer)
 
 
 class TrioRSGIWebsocketReader:
@@ -192,18 +234,34 @@ class TrioRSGIWebsocketReader:
         self._inner = inner
 
     async def read(self) -> WebsocketMessage:
-        ok, err, wait = _waiter()
-        if (res := await wait(self._inner.read(ok, err))) is None:
+        wake, wait = _waiter()
+        ret = []
+
+        def _ok(message):
+            ret.append(message)
+            wake()
+
+        await wait(self._inner.read(_ok, wake))
+
+        if not ret:
             raise RSGIProtocolClosed
-        return res[0]
+        return ret[0]
 
 
 class TrioRSGIWebsocketWriter(_WebsocketWriterWrapper):
     __slots__ = []
 
     async def _write(self, method, data) -> None:
-        ok, err, wait = _waiter()
-        if await wait(method(data, ok, err)) is None:
+        wake, wait = _waiter()
+        failed = False
+
+        def _err():
+            nonlocal failed
+            failed = True
+            wake()
+
+        await wait(method(data, wake, _err))
+        if failed:
             raise RSGIProtocolClosed
 
     def write_bytes(self, data) -> Awaitable[None]:

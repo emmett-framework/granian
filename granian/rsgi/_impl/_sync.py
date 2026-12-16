@@ -63,26 +63,28 @@ class SyncRSGIHTTPProtocol(_HTTPProtocolWrapper):
     __slots__ = []
 
     def watch(self):
-        event = threading.Event()
-        if self._inner.watch(event.set) is None:
+        flag = threading.Lock()
+        flag.acquire()
+        if self._inner.watch(flag.release) is None:
             return
-        event.wait()
+        flag.acquire()
 
     def read(self):
-        event = threading.Event()
+        flag = threading.Lock()
+        flag.acquire()
         ret = []
 
         def _ok(data):
             ret.append(data)
-            event.set()
+            flag.release()
 
         def _err():
             ret.append(None)
-            event.set()
+            flag.release()
 
         if self._inner.read(_ok, _err) is None:
             raise RSGIProtocolError
-        event.wait()
+        flag.acquire()
 
         if (data := ret[0]) is None:
             raise RSGIReadError
@@ -102,39 +104,41 @@ class SyncRSGIHTTPReader:
         self._inner = inner
 
     def read(self) -> tuple[bytes, bool]:
-        event = threading.Event()
+        flag = threading.Lock()
+        flag.acquire()
         ret = []
 
         def _ok(*vals):
             ret.append(vals)
-            event.set()
+            flag.release()
 
         def _err():
             ret.append(None)
-            event.set()
+            flag.release()
 
         self._inner.read(_ok, _err)
-        event.wait()
+        flag.acquire()
 
         if (res := ret[0]) is None:
             raise RSGIReadError
         return res
 
     def __iter__(self) -> Iterator[bytes]:
-        event = threading.Event()
+        flag = threading.Lock()
+        flag.acquire()
         ret = []
 
         def _ok(*vals):
             ret.append(vals)
-            event.set()
+            flag.release()
 
         def _err():
             ret.append(None)
-            event.set()
+            flag.release()
 
         while True:
             self._inner.read(_ok, _err)
-            event.wait()
+            flag.acquire()
 
             if (res := ret.pop()) is None:
                 raise RSGIReadError
@@ -143,29 +147,24 @@ class SyncRSGIHTTPReader:
 
             if eof:
                 break
-            event.clear()
 
 
 class SyncRSGIHTTPWriter(_HTTPWriterWrapper):
     __slots__ = []
 
     def _write(self, method, data) -> None:
-        event = threading.Event()
-        ret = []
-
-        def _ok():
-            ret.append(False)
-            event.set()
+        flag = threading.Lock()
+        flag.acquire()
+        failed = False
 
         def _err():
-            ret.append(True)
-            event.set()
+            nonlocal failed
+            failed = True
+            flag.release()
 
-        method(data, _ok, _err)
-        event.wait()
-
-        is_err = ret[0]
-        if is_err:
+        if method(data, flag.release, _err) is not None:
+            flag.acquire()
+        if failed:
             raise RSGIProtocolClosed
 
     def write_bytes(self, data) -> None:
@@ -179,19 +178,20 @@ class SyncRSGIWSProtocol(_WebsocketProtocolWrapper):
     __slots__ = []
 
     def accept(self):
-        event = threading.Event()
+        flag = threading.Lock()
+        flag.acquire()
         ret = []
 
         def _ok(*vals):
             ret.append(vals)
-            event.set()
+            flag.release()
 
         def _err():
             ret.append(None)
-            event.set()
+            flag.release()
 
         self._inner.accept(_ok, _err)
-        event.wait()
+        flag.acquire()
 
         if (res := ret[0]) is None:
             raise RSGIProtocolError
@@ -205,19 +205,20 @@ class SyncRSGIWebsocketReader:
         self._inner = inner
 
     def read(self) -> WebsocketMessage:
-        event = threading.Event()
+        flag = threading.Lock()
+        flag.acquire()
         ret = []
 
         def _ok(data):
             ret.append(data)
-            event.set()
+            flag.release()
 
         def _err():
             ret.append(None)
-            event.set()
+            flag.release()
 
         self._inner.read(_ok, _err)
-        event.wait()
+        flag.acquire()
 
         if (res := ret[0]) is None:
             raise RSGIProtocolClosed
@@ -228,19 +229,20 @@ class SyncRSGIWebsocketWriter(_WebsocketWriterWrapper):
     __slots__ = []
 
     def _write(self, method, data):
-        event = threading.Event()
+        flag = threading.Lock()
+        flag.acquire()
         ret = []
 
         def _ok():
             ret.append(False)
-            event.set()
+            flag.release()
 
         def _err():
             ret.append(True)
-            event.set()
+            flag.release()
 
         method(data, _ok, _err)
-        event.wait()
+        flag.acquire()
 
         is_err = ret[0]
         if is_err:
