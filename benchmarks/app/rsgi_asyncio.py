@@ -17,6 +17,7 @@ BODY_STR = {
     10_000: 'x' * 1024 * 10,
     100_000: 'x' * 1024 * 100,
 }
+STREAM_CHUNKS = [b'x' * 1024 * 4] * 8
 
 MEDIA_PATH = str(pathlib.Path(__file__).parent / 'assets' / 'media.jpg')
 
@@ -49,6 +50,12 @@ async def echo_iter(scope, proto):
         await trx.write_bytes(chunk)
 
 
+async def stream(scope, proto):
+    trx = proto.writer(200, HEADERS)
+    for chunk in STREAM_CHUNKS:
+        await trx.write_bytes(chunk)
+
+
 async def file(scope, proto):
     proto.write_file(200, HEADERS_MEDIA, MEDIA_PATH)
 
@@ -78,6 +85,7 @@ routes = {
     '/s100k': s_builder(100_000),
     '/echo': echo,
     '/echoi': echo_iter,
+    '/stream': stream,
     '/fp': file,
     '/io10': io_builder(10),
     '/io100': io_builder(100),

@@ -35,21 +35,25 @@ APPS = {
         '--runtime-mode {thmode} {app}.{module}:app'
     ),
     'uvicorn_h11': (
-        'uvicorn --interface asgi3 --no-access-log --log-level warning --http h11 --workers {procs} {app}.asgi:app'
+        'uvicorn --interface asgi3 --no-access-log --log-level warning '
+        '--loop uvloop --http h11 --workers {procs} {app}.asgi:app'
     ),
     'uvicorn_httptools': (
         'uvicorn --interface asgi3 '
         '--no-access-log --log-level warning '
-        '--http httptools --workers {procs} {app}.asgi:app'
+        '--loop uvloop --http httptools --workers {procs} {app}.asgi:app'
     ),
     'uvicorn_zttp': (
-        'uvicorn --interface asgi3 --no-access-log --log-level warning --http zttp{h2} --workers {procs} {app}.asgi:app'
+        'uvicorn --interface asgi3 --no-access-log --log-level warning '
+        '--loop uvloop --http zttp{h2} --workers {procs} {app}.asgi:app'
     ),
     'hypercorn': (
         'hypercorn -b localhost:8000 -k uvloop --log-level warning --backlog 2048 '
         '--workers {procs} asgi:{app}.asgi:async_app'
     ),
-    'gunicorn_asgi': 'gunicorn --workers {procs} --http-protocols h{http}{h2} -k asgi {app}.asgi:app',
+    'gunicorn_asgi': (
+        'gunicorn --workers {procs} --http-protocols h{http}{h2} -k asgi --asgi-loop uvloop {app}.asgi:app'
+    ),
     'gunicorn_gthread': 'gunicorn --workers {procs} --http-protocols h{http} -k gthread app.wsgi:app',
     'gunicorn_gevent': 'gunicorn --workers {procs} --http-protocols h{http} -k gevent app.wsgi:app',
     'uwsgi': (
@@ -286,7 +290,7 @@ def interfaces():
     benches = {
         'get 1KB': ('b1k', {'concurrencies': [128]}, {'bthreads': 1}),
         'echo 1KB': ('echo', {'concurrencies': [128], 'post': 1024}, {'bthreads': 1}),
-        'echo 100KB (iter)': ('echoi', {'concurrencies': [64], 'post': 100 * 1024}, {}),
+        'get 32KB (stream)': ('stream', {'concurrencies': [128]}, {'bthreads': 1}),
     }
     for interface, iopts in [('rsgi', {}), ('asgi', {}), ('wsgi', {'concurrencies': [64]})]:
         for key, bench_data in benches.items():
