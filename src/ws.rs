@@ -1,6 +1,6 @@
 use http_body_util::BodyExt;
 use hyper::{
-    Request, Response, StatusCode,
+    Request, Response, StatusCode, Version,
     header::{CONNECTION, UPGRADE},
     http::response::Builder,
 };
@@ -103,6 +103,13 @@ impl UpgradeData {
 
 #[inline]
 pub(crate) fn is_upgrade_request<B>(request: &Request<B>) -> bool {
+    if request.version() == Version::HTTP_2 {
+        return request
+            .extensions()
+            .get::<hyper::ext::Protocol>()
+            .is_some_and(|protocol| protocol.as_str().eq_ignore_ascii_case("websocket"));
+    }
+
     header_contains_value(request.headers(), CONNECTION, "Upgrade")
         && header_contains_value(request.headers(), UPGRADE, "websocket")
 }
@@ -111,11 +118,6 @@ pub(crate) fn upgrade_intent<B>(
     request: &mut Request<B>,
     config: Option<WebSocketConfig>,
 ) -> Result<(Builder, HyperWebsocket), ProtocolError> {
-    let key = request
-        .headers()
-        .get("Sec-WebSocket-Key")
-        .ok_or(ProtocolError::MissingSecWebSocketKey)?;
-
     if request
         .headers()
         .get("Sec-WebSocket-Version")
@@ -124,6 +126,21 @@ pub(crate) fn upgrade_intent<B>(
     {
         return Err(ProtocolError::MissingSecWebSocketVersionHeader);
     }
+
+    if request.version() == Version::HTTP_2 {
+        return Ok((
+            Response::builder().status(StatusCode::OK),
+            HyperWebsocket {
+                inner: hyper::upgrade::on(request),
+                config,
+            },
+        ));
+    }
+
+    let key = request
+        .headers()
+        .get("Sec-WebSocket-Key")
+        .ok_or(ProtocolError::MissingSecWebSocketKey)?;
 
     let response_builder = Response::builder()
         .status(StatusCode::SWITCHING_PROTOCOLS)
