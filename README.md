@@ -584,8 +584,6 @@ The `trusted_hosts` argument accepts either a string or a list of strings, where
 
 ## Free-threaded Python
 
-> **Warning:** free-threaded Python support is still experimental and highly discouraged in *production environments*.
-
 Since version 2.0 Granian supports free-threaded Python. While the installation process remains the same, as wheels for the free-threaded version are published separately, here we list some key differences from the GIL version.
 
 - Workers are threads instead of separated processes, so there will always be a single Python interpreter running
