@@ -1,28 +1,12 @@
 use std::sync::{Arc, Mutex, atomic};
 
 use pyo3::prelude::*;
-use serde::{Deserialize, Serialize};
 
 #[cfg(not(Py_GIL_DISABLED))]
 use crate::ipc;
 use crate::runtime;
 
-pub(crate) type MetricsData = Vec<MetricValue>;
-
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) enum MetricValue {
-    Abs(usize),
-    Int(isize),
-}
-
-impl std::fmt::Display for MetricValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Abs(v) => v.fmt(f),
-            Self::Int(v) => v.fmt(f),
-        }
-    }
-}
+pub(crate) type MetricsData = Vec<usize>;
 
 struct MainMetrics {
     spawn: atomic::AtomicUsize,
@@ -39,7 +23,8 @@ pub(crate) struct WorkerMetrics {
     pub req_static_handled: atomic::AtomicUsize,
     pub req_static_err: atomic::AtomicUsize,
     pub blocking_threads: atomic::AtomicUsize,
-    pub blocking_queue: atomic::AtomicIsize,
+    pub blocking_ops_enqueued: atomic::AtomicUsize,
+    pub blocking_ops_dequeued: atomic::AtomicUsize,
     pub blocking_idle_cumul: atomic::AtomicUsize,
     pub blocking_busy_cumul: atomic::AtomicUsize,
     pub py_wait_cumul: atomic::AtomicUsize,
@@ -68,7 +53,8 @@ impl WorkerMetrics {
             req_static_handled: 0.into(),
             req_static_err: 0.into(),
             blocking_threads: 0.into(),
-            blocking_queue: 0.into(),
+            blocking_ops_enqueued: 0.into(),
+            blocking_ops_dequeued: 0.into(),
             blocking_idle_cumul: 0.into(),
             blocking_busy_cumul: 0.into(),
             py_wait_cumul: 0.into(),
@@ -125,7 +111,8 @@ impl MetricsAggregator {
             (format!("{prefix}static_requests_handled"), "counter"),
             (format!("{prefix}static_requests_err"), "counter"),
             (format!("{prefix}blocking_threads"), "gauge"),
-            (format!("{prefix}blocking_queue"), "gauge"),
+            (format!("{prefix}blocking_ops_enqueued"), "counter"),
+            (format!("{prefix}blocking_ops_dequeued"), "counter"),
             (format!("{prefix}blocking_idle_cumulative"), "counter"),
             (format!("{prefix}blocking_busy_cumulative"), "counter"),
             (format!("{prefix}py_wait_cumulative"), "counter"),
@@ -240,20 +227,21 @@ struct IPCMetricsCollector {
 #[inline(always)]
 fn collect_metrics(birth: &std::time::Instant, data: &Arc<WorkerMetrics>) -> MetricsData {
     vec![
-        MetricValue::Abs(birth.elapsed().as_secs() as usize),
-        MetricValue::Abs(data.conn_active.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.conn_handled.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.conn_err.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.req_handled.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.req_static_handled.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.req_static_err.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.blocking_threads.load(atomic::Ordering::Relaxed)),
-        MetricValue::Int(data.blocking_queue.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.blocking_idle_cumul.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.blocking_busy_cumul.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.py_wait_cumul.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.backpressure_hits.load(atomic::Ordering::Relaxed)),
-        MetricValue::Abs(data.backpressure_drops.load(atomic::Ordering::Relaxed)),
+        birth.elapsed().as_secs() as usize,
+        data.conn_active.load(atomic::Ordering::Relaxed),
+        data.conn_handled.load(atomic::Ordering::Relaxed),
+        data.conn_err.load(atomic::Ordering::Relaxed),
+        data.req_handled.load(atomic::Ordering::Relaxed),
+        data.req_static_handled.load(atomic::Ordering::Relaxed),
+        data.req_static_err.load(atomic::Ordering::Relaxed),
+        data.blocking_threads.load(atomic::Ordering::Relaxed),
+        data.blocking_ops_enqueued.load(atomic::Ordering::Relaxed),
+        data.blocking_ops_dequeued.load(atomic::Ordering::Relaxed),
+        data.blocking_idle_cumul.load(atomic::Ordering::Relaxed),
+        data.blocking_busy_cumul.load(atomic::Ordering::Relaxed),
+        data.py_wait_cumul.load(atomic::Ordering::Relaxed),
+        data.backpressure_hits.load(atomic::Ordering::Relaxed),
+        data.backpressure_drops.load(atomic::Ordering::Relaxed),
     ]
 }
 

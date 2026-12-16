@@ -126,7 +126,9 @@ impl BlockingRunnerMono<metrics::ArcWorkerMetrics> {
         T: FnOnce(Python) + Send + 'static,
     {
         _ = self.queue.send(BlockingTask::new(task)).map(|()| {
-            self.metrics.blocking_queue.fetch_add(1, atomic::Ordering::Relaxed);
+            self.metrics
+                .blocking_ops_enqueued
+                .fetch_add(1, atomic::Ordering::Relaxed);
         });
     }
 }
@@ -266,7 +268,9 @@ impl BlockingRunnerPool<metrics::ArcWorkerMetrics> {
         if self.queue.send(BlockingTask::new(task)).is_err() {
             return;
         }
-        self.metrics.blocking_queue.fetch_add(1, atomic::Ordering::Relaxed);
+        self.metrics
+            .blocking_ops_enqueued
+            .fetch_add(1, atomic::Ordering::Relaxed);
         let idle = self.idle.load(atomic::Ordering::Relaxed).cast_signed();
         let overload = self.queue.len().cast_signed() - idle;
         if (overload > 0) && (threads < self.tmax.cast_signed()) {
@@ -324,7 +328,7 @@ fn blocking_worker_with_metrics(queue: channel::Receiver<BlockingTask>, metrics:
                 .blocking_idle_cumul
                 .fetch_add(t.elapsed().as_micros() as usize, atomic::Ordering::Relaxed);
             if task.is_ok() {
-                metrics.blocking_queue.fetch_sub(1, atomic::Ordering::Relaxed);
+                metrics.blocking_ops_dequeued.fetch_add(1, atomic::Ordering::Relaxed);
             }
             t_wait = time::Instant::now();
             task
@@ -350,7 +354,7 @@ fn blocking_worker_with_metrics(queue: channel::Receiver<BlockingTask>, metrics:
                 .blocking_idle_cumul
                 .fetch_add(t.elapsed().as_micros() as usize, atomic::Ordering::Relaxed);
             if task.is_ok() {
-                metrics.blocking_queue.fetch_sub(1, atomic::Ordering::Relaxed);
+                metrics.blocking_ops_dequeued.fetch_add(1, atomic::Ordering::Relaxed);
             }
             task
         }) {
@@ -380,7 +384,7 @@ fn blocking_worker_idle_with_metrics(
                 .blocking_idle_cumul
                 .fetch_add(t.elapsed().as_micros() as usize, atomic::Ordering::Relaxed);
             if task.is_ok() {
-                metrics.blocking_queue.fetch_sub(1, atomic::Ordering::Relaxed);
+                metrics.blocking_ops_dequeued.fetch_add(1, atomic::Ordering::Relaxed);
             }
             t_wait = time::Instant::now();
             task
@@ -412,7 +416,7 @@ fn blocking_worker_idle_with_metrics(
                 .blocking_idle_cumul
                 .fetch_add(t.elapsed().as_micros() as usize, atomic::Ordering::Relaxed);
             if task.is_ok() {
-                metrics.blocking_queue.fetch_sub(1, atomic::Ordering::Relaxed);
+                metrics.blocking_ops_dequeued.fetch_add(1, atomic::Ordering::Relaxed);
             }
             task
         }) {
@@ -443,7 +447,7 @@ fn blocking_worker_timeout_with_metrics(
                 .blocking_idle_cumul
                 .fetch_add(t.elapsed().as_micros() as usize, atomic::Ordering::Relaxed);
             if task.is_ok() {
-                metrics.blocking_queue.fetch_sub(1, atomic::Ordering::Relaxed);
+                metrics.blocking_ops_dequeued.fetch_add(1, atomic::Ordering::Relaxed);
             }
             t_wait = time::Instant::now();
             task
@@ -476,7 +480,7 @@ fn blocking_worker_timeout_with_metrics(
                 .blocking_idle_cumul
                 .fetch_add(t.elapsed().as_micros() as usize, atomic::Ordering::Relaxed);
             if task.is_ok() {
-                metrics.blocking_queue.fetch_sub(1, atomic::Ordering::Relaxed);
+                metrics.blocking_ops_dequeued.fetch_add(1, atomic::Ordering::Relaxed);
             }
             task
         }) {

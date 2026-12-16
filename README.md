@@ -516,7 +516,8 @@ Granian exposes the following runtime metrics in Prometheus format. All the metr
 | `static_requests_handled` | counter | absolute number | worker | Number of processed requests for static files |
 | `static_requests_err` | counter | absolute number | worker | Number of requests for static files resulted in a non 200 response code |
 | `blocking_threads` | gauge | absolute number | worker | Current number of blocking threads in the pool (on async protocols this is always 1) |
-| `blocking_queue` | gauge | absolute number | worker | Number of pending tasks for the blocking threadpool |
+| `blocking_ops_enqueued` | counter | absolute number | worker | Number of operations submitted to the blocking threadpool |
+| `blocking_ops_dequeued` | counter | absolute number | worker | Number of operations picked up by the blocking threadpool |
 | `blocking_idle_cumulative` | counter | microseconds | worker | Cumulative idle time spent in the blocking threadpool |
 | `blocking_busy_cumulative` | counter | microseconds | worker | Cumulative busy time spent in the blocking threadpool |
 | `py_wait_cumulative` | counter | microseconds | worker | Cumulative time spent waiting on GIL (on the free-threaded build this is always 0) |
