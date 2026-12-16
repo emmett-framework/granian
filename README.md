@@ -15,7 +15,7 @@ Granian is a Rust HTTP server for Python applications built on top of [Hyper](ht
 The main reasons behind Granian design are:
 
 - Have a single, correct HTTP implementation, supporting versions 1, 2 (and eventually 3)
-- Provide a single package for several platforms
+- Provide a single package for several platforms, protocols and runtimes
 - Avoid the usual Gunicorn + uvicorn + http-tools dependency composition on unix systems
 - Provide stable [performance](https://github.com/emmett-framework/granian/blob/master/benchmarks/vs.md) when compared to existing alternatives
 
@@ -30,7 +30,6 @@ On the other hand, Granian won't be the ideal option if:
 
 - you want a *pure Python* solution
 - you need advanced debugging features
-- your application relies on `trio` or `gevent`
 - you're looking for ASGI extensions [not (yet) implemented](https://github.com/emmett-framework/granian/issues/93)
 
 ## Features
@@ -41,6 +40,7 @@ On the other hand, Granian won't be the ideal option if:
 - Websockets
 - Direct static files serving
 - ASGI [pathsend](https://asgi.readthedocs.io/en/latest/extensions.html#path-send) extension
+- Supports a variety of runtimes, like [TonIO](https://github.com/gi0baro/tonio), [trio](https://github.com/python-trio/trio) and [gevent](https://github.com/gevent/gevent)
 
 ## Quickstart
 
@@ -107,6 +107,18 @@ def app(environ, start_response):
 and serve it using Granian CLI:
 
     $ granian --interface wsgi main:app
+
+## Python runtimes
+
+Granian supports running applications with a different Python runtime in addition to the defaults (`asyncio` for async protocols, threading for the sync ones), specifically:
+
+- [TonIO](https://github.com/gi0baro/tonio) on ASGI and RSGI protocols (on free-threaded Python only)
+- [trio](https://github.com/python-trio/trio) on ASGI and RSGI protocols
+- [gevent](https://github.com/gevent/gevent) on the WSGI protocol (GIL Python only)
+
+> **Note:** Granian won't run any runtime-specific monkey-patching. That responsibility is left to the application code.
+
+The specific runtime can be selected with the relevant option, see below.
 
 ## Extra dependencies
 
@@ -175,6 +187,13 @@ Options:
   --runtime-mode [auto|mt|st]     Runtime mode to use (single/multi threaded)
                                   [env var: GRANIAN_RUNTIME_MODE; default:
                                   (auto)]
+  --py-runtime [asyncio|gevent|tonio|tonio-colored|tonio-gen|threading|trio]
+                                  Python runtime to use  [env var:
+                                  GRANIAN_PY_RUNTIME]
+  --py-runtime-threads INTEGER RANGE
+                                  Number of Python runtime threads  [env var:
+                                  GRANIAN_PY_RUNTIME_THREADS; default: 1;
+                                  x>=1]
   --loop [auto|asyncio|rloop|uvloop|winloop|zuvloop]
                                   Event loop implementation  [env var:
                                   GRANIAN_LOOP; default: (auto)]
