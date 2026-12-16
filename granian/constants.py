@@ -31,6 +31,7 @@ class Loops(StrEnum):
     rloop = 'rloop'
     uvloop = 'uvloop'
     winloop = 'winloop'
+    zuvloop = 'zuvloop'
 
 
 class TaskImpl(StrEnum):

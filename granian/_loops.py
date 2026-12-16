@@ -90,6 +90,13 @@ def build_winloop(winloop):
     return loop
 
 
+@loops.register('zuvloop', packages=['zuvloop'])
+def build_zuvloop(zuvloop):
+    loop = zuvloop.new_event_loop()
+    asyncio.set_event_loop(loop)
+    return loop
+
+
 @loops.register('rloop', packages=['rloop'])
 def build_rloop(rloop):
     loop = rloop.new_event_loop()
@@ -105,6 +112,8 @@ def build_auto_loop():
         return loops.get('uvloop')
     if 'winloop' in loops:
         return loops.get('winloop')
+    if 'zuvloop' in loops:
+        return loops.get('zuvloop')
     return loops.get('asyncio')
 
 
