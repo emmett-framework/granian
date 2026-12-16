@@ -26,7 +26,6 @@ async def _server(
     tls_proto=None,
     static_mount=False,
     static_rewrite=False,
-    http=None,
 ):
     certs_path = Path.cwd() / 'tests' / 'fixtures' / 'tls'
     kwargs = {
@@ -37,8 +36,6 @@ async def _server(
         'runtime_mode': runtime_mode,
         'websockets': ws,
     }
-    if http is not None:
-        kwargs['http'] = http
     if tls:
         if tls == 'private':
             kwargs['ssl_cert'] = certs_path / 'pcert.pem'

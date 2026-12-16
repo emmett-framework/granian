@@ -104,8 +104,6 @@ impl UpgradeData {
 #[inline]
 pub(crate) fn is_upgrade_request<B>(request: &Request<B>) -> bool {
     if request.version() == Version::HTTP_2 {
-        // RFC 8441: websockets over HTTP/2 are bootstrapped with the extended
-        // CONNECT method, carrying the "websocket" protocol
         return request
             .extensions()
             .get::<hyper::ext::Protocol>()
@@ -120,9 +118,16 @@ pub(crate) fn upgrade_intent<B>(
     request: &mut Request<B>,
     config: Option<WebSocketConfig>,
 ) -> Result<(Builder, HyperWebsocket), ProtocolError> {
+    if request
+        .headers()
+        .get("Sec-WebSocket-Version")
+        .map(hyper::http::HeaderValue::as_bytes)
+        != Some(b"13")
+    {
+        return Err(ProtocolError::MissingSecWebSocketVersionHeader);
+    }
+
     if request.version() == Version::HTTP_2 {
-        // RFC 8441: the Sec-WebSocket-Key and Sec-WebSocket-Accept headers are
-        // not used, and the response is a 2xx instead of a 101
         return Ok((
             Response::builder().status(StatusCode::OK),
             HyperWebsocket {
@@ -136,15 +141,6 @@ pub(crate) fn upgrade_intent<B>(
         .headers()
         .get("Sec-WebSocket-Key")
         .ok_or(ProtocolError::MissingSecWebSocketKey)?;
-
-    if request
-        .headers()
-        .get("Sec-WebSocket-Version")
-        .map(hyper::http::HeaderValue::as_bytes)
-        != Some(b"13")
-    {
-        return Err(ProtocolError::MissingSecWebSocketVersionHeader);
-    }
 
     let response_builder = Response::builder()
         .status(StatusCode::SWITCHING_PROTOCOLS)
