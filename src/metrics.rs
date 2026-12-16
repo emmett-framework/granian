@@ -43,6 +43,8 @@ pub(crate) struct WorkerMetrics {
     pub blocking_idle_cumul: atomic::AtomicUsize,
     pub blocking_busy_cumul: atomic::AtomicUsize,
     pub py_wait_cumul: atomic::AtomicUsize,
+    pub backpressure_hits: atomic::AtomicUsize,
+    pub backpressure_drops: atomic::AtomicUsize,
 }
 
 impl MainMetrics {
@@ -70,6 +72,8 @@ impl WorkerMetrics {
             blocking_idle_cumul: 0.into(),
             blocking_busy_cumul: 0.into(),
             py_wait_cumul: 0.into(),
+            backpressure_hits: 0.into(),
+            backpressure_drops: 0.into(),
         }
     }
 }
@@ -125,6 +129,8 @@ impl MetricsAggregator {
             (format!("{prefix}blocking_idle_cumulative"), "counter"),
             (format!("{prefix}blocking_busy_cumulative"), "counter"),
             (format!("{prefix}py_wait_cumulative"), "counter"),
+            (format!("{prefix}backpressure_hits"), "counter"),
+            (format!("{prefix}backpressure_drops"), "counter"),
         ];
         let mut wrk: Vec<Vec<String>> = vec![vec![]; wrk_metrics.len()];
         {
@@ -206,7 +212,7 @@ impl MetricsExporter {
         let exp = pyself.clone_ref(py);
 
         std::thread::spawn(move || {
-            let rt = crate::runtime::init_runtime_st(1, 0, 0, pynone, None);
+            let rt = crate::runtime::init_runtime_st(1, 0, 0, pynone, false, None);
             let local = tokio::task::LocalSet::new();
 
             crate::runtime::block_on_local(&rt, local, spawn_exporter(rt.handler(), exp, sock, sig));
@@ -246,6 +252,8 @@ fn collect_metrics(birth: &std::time::Instant, data: &Arc<WorkerMetrics>) -> Met
         MetricValue::Abs(data.blocking_idle_cumul.load(atomic::Ordering::Relaxed)),
         MetricValue::Abs(data.blocking_busy_cumul.load(atomic::Ordering::Relaxed)),
         MetricValue::Abs(data.py_wait_cumul.load(atomic::Ordering::Relaxed)),
+        MetricValue::Abs(data.backpressure_hits.load(atomic::Ordering::Relaxed)),
+        MetricValue::Abs(data.backpressure_drops.load(atomic::Ordering::Relaxed)),
     ]
 }
 

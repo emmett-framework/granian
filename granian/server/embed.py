@@ -7,17 +7,15 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
-from .._futures import _future_watcher_wrapper, _new_cbscheduler
 from .._granian import ASGIWorker, RSGIWorker, WorkerSignal
 from .._imports import dotenv
 from .._internal import load_env
 from .._types import SSLCtx
-from ..asgi import LifespanProtocol, _callback_wrapper as _asgi_call_wrap
+from ..asgi import impl as _asgi_impl
 from ..errors import ConfigurationError, FatalError
-from ..rsgi import _callback_wrapper as _rsgi_call_wrap, _callbacks_from_target as _rsgi_cbs_from_target
+from ..rsgi import impl as _rsgi_impl
+from ..rsgi._impl import _callbacks_from_target as _rsgi_cbs_from_target
 from .common import (
-    _PY_312,
-    _PYV,
     AbstractServer,
     AbstractWorker,
     HTTP1Settings,
@@ -26,7 +24,6 @@ from .common import (
     Interfaces,
     LogLevels,
     SSLProtocols,
-    TaskImpl,
     logger,
 )
 
@@ -103,11 +100,12 @@ class Server(AbstractServer[AsyncWorker]):
         blocking_threads_idle_timeout: int = 30,
         runtime_threads: int = 1,
         runtime_blocking_threads: int | None = None,
-        task_impl: TaskImpl = TaskImpl.asyncio,
         http: HTTPModes = HTTPModes.auto,
         websockets: bool = True,
         backlog: int = 128,
         backpressure: int | None = None,
+        backpressure_timeout: int = 1000,
+        backpressure_response: int = 503,
         http1_settings: HTTP1Settings | None = None,
         http2_settings: HTTP2Settings | None = None,
         log_enabled: bool = True,
@@ -139,11 +137,12 @@ class Server(AbstractServer[AsyncWorker]):
             blocking_threads_idle_timeout=blocking_threads_idle_timeout,
             runtime_threads=runtime_threads,
             runtime_blocking_threads=runtime_blocking_threads,
-            task_impl=task_impl,
             http=http,
             websockets=websockets,
             backlog=backlog,
             backpressure=backpressure,
+            backpressure_timeout=backpressure_timeout,
+            backpressure_response=backpressure_response,
             http1_settings=http1_settings,
             http2_settings=http2_settings,
             log_enabled=log_enabled,
@@ -183,8 +182,7 @@ class Server(AbstractServer[AsyncWorker]):
                 self.runtime_blocking_threads,
                 self.blocking_threads,
                 self.blocking_threads_idle_timeout,
-                self.backpressure,
-                self.task_impl,
+                (self.backpressure, self.backpressure_timeout, self.backpressure_response),
                 self.http,
                 self.http1_settings,
                 self.http2_settings,
@@ -209,8 +207,7 @@ class Server(AbstractServer[AsyncWorker]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
-        task_impl: TaskImpl,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -220,7 +217,7 @@ class Server(AbstractServer[AsyncWorker]):
         ssl_ctx: SSLCtx,
         scope_opts: dict[str, Any],
     ):
-        wcallback = _future_watcher_wrapper(_asgi_call_wrap(callback, scope_opts, {}, log_access_fmt))
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, {}, scope_opts, log_access_fmt)
         fut = loop.create_future()
 
         def shutdown_glue():
@@ -249,8 +246,7 @@ class Server(AbstractServer[AsyncWorker]):
             (None, None),
         )
         serve = worker.serve_async_uds if (sock[0] or sock[1]).is_uds() else worker.serve_async
-        scheduler = _new_cbscheduler(loop, wcallback, impl_asyncio=task_impl == TaskImpl.asyncio)
-        serve(scheduler, loop, shutdown_event)
+        serve(app_builder.build(bool(log_access_fmt)), loop, shutdown_event)
         await fut
 
     @staticmethod
@@ -265,8 +261,7 @@ class Server(AbstractServer[AsyncWorker]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
-        task_impl: TaskImpl,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -276,10 +271,8 @@ class Server(AbstractServer[AsyncWorker]):
         ssl_ctx: SSLCtx,
         scope_opts: dict[str, Any],
     ):
-        lifespan_handler = LifespanProtocol(callback)
-        wcallback = _future_watcher_wrapper(
-            _asgi_call_wrap(callback, scope_opts, lifespan_handler.state, log_access_fmt)
-        )
+        lifespan_handler = _asgi_impl.AsyncIOLifespanProtocol(callback)
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, lifespan_handler.state, scope_opts, log_access_fmt)
 
         await lifespan_handler.startup()
         if lifespan_handler.interrupt:
@@ -314,8 +307,7 @@ class Server(AbstractServer[AsyncWorker]):
             (None, None),
         )
         serve = worker.serve_async_uds if (sock[0] or sock[1]).is_uds() else worker.serve_async
-        scheduler = _new_cbscheduler(loop, wcallback, impl_asyncio=task_impl == TaskImpl.asyncio)
-        serve(scheduler, loop, shutdown_event)
+        serve(app_builder.build(bool(log_access_fmt)), loop, shutdown_event)
         await fut
         await lifespan_handler.shutdown()
 
@@ -331,8 +323,7 @@ class Server(AbstractServer[AsyncWorker]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
-        task_impl: TaskImpl,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -343,7 +334,7 @@ class Server(AbstractServer[AsyncWorker]):
         scope_opts: dict[str, Any],
     ):
         callback, callback_init, callback_del = _rsgi_cbs_from_target(callback)
-        wcallback = _future_watcher_wrapper(_rsgi_call_wrap(callback, log_access_fmt))
+        rsgi_app = _rsgi_impl.AsyncIORSGIApp(callback, loop, log_access_fmt)
         fut = loop.create_future()
 
         def shutdown_glue():
@@ -354,7 +345,7 @@ class Server(AbstractServer[AsyncWorker]):
 
         shutdown_event.add_cb(shutdown_glue)
 
-        callback_init(loop)
+        callback_init()
 
         worker = RSGIWorker(
             worker_id,
@@ -364,6 +355,7 @@ class Server(AbstractServer[AsyncWorker]):
             runtime_blocking_threads,
             blocking_threads,
             blocking_threads_idle_timeout,
+            False,
             backpressure,
             http_mode,
             http1_settings,
@@ -374,10 +366,9 @@ class Server(AbstractServer[AsyncWorker]):
             (None, None),
         )
         serve = worker.serve_async_uds if (sock[0] or sock[1]).is_uds() else worker.serve_async
-        scheduler = _new_cbscheduler(loop, wcallback, impl_asyncio=task_impl == TaskImpl.asyncio)
-        serve(scheduler, loop, shutdown_event)
+        serve(rsgi_app.build(bool(log_access_fmt)), loop, shutdown_event)
         await fut
-        callback_del(loop)
+        callback_del()
 
     async def _respawn_workers(self, workers, spawn_target, target_loader, delay: float = 0):
         for idx in workers:
@@ -501,6 +492,14 @@ class Server(AbstractServer[AsyncWorker]):
             logger.error('Blocking threads idle timeout must be between 10 and 600 seconds')
             raise ConfigurationError('blocking_threads_idle_timeout')
 
+        if self.backpressure_timeout < 100 or self.backpressure_timeout > 10_000:
+            logger.error('Backpressure timeout must be between 100 and 10000 milliseconds')
+            raise ConfigurationError('backpressure_timeout')
+
+        if self.backpressure_response not in {429, 503, 524}:
+            logger.error('Backpressure response must be one of 429, 503, 524')
+            raise ConfigurationError('backpressure_response')
+
         cpus = multiprocessing.cpu_count()
         if self.runtime_threads > cpus:
             logger.warning(
@@ -508,13 +507,6 @@ class Server(AbstractServer[AsyncWorker]):
                 'Mind that Rust threads are not involved in Python code execution, and they almost never be the '
                 'limiting factor in scaling. Consider configuring the amount of blocking threads instead'
             )
-
-        if self.task_impl == TaskImpl.rust:
-            if _PYV >= _PY_312:
-                self.task_impl = TaskImpl.asyncio
-                logger.warning('Rust task implementation is not available on Python >= 3.12, falling back to asyncio')
-            else:
-                logger.warning('Rust task implementation is experimental!')
 
         await self._serve(spawn_target, target_loader)
 

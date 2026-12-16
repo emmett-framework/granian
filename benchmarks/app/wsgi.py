@@ -9,6 +9,7 @@ BODY_BYTES = {
     10_000: b'x' * 1024 * 10,
     100_000: b'x' * 1024 * 100,
 }
+STREAM_CHUNKS = [b'x' * 1024 * 4] * 8
 
 
 def b_builder(size):
@@ -35,6 +36,11 @@ def echo_iter(environ, proto):
         yield data
 
 
+def stream(environ, proto):
+    proto('200 OK', HEADERS)
+    yield from STREAM_CHUNKS
+
+
 def io_builder(wait):
     wait = wait / 1000
 
@@ -58,6 +64,7 @@ routes = {
     '/b100k': b_builder(100_000),
     '/echo': echo,
     '/echoi': echo_iter,
+    '/stream': stream,
     '/io10': io_builder(10),
     '/io100': io_builder(100),
 }

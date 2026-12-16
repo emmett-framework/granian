@@ -1,7 +1,7 @@
 from enum import Enum
 
 
-class StrEnum(str, Enum):
+class StrEnum(str, Enum):  # noqa: UP042
     def __str__(self) -> str:
         return str(self.value)
 
@@ -25,17 +25,23 @@ class RuntimeModes(StrEnum):
     st = 'st'
 
 
+class PyRuntimes(StrEnum):
+    asyncio = 'asyncio'
+    gevent = 'gevent'
+    tonio = 'tonio'
+    tonio_colored = 'tonio-colored'
+    tonio_gen = 'tonio-gen'
+    threading = 'threading'
+    trio = 'trio'
+
+
 class Loops(StrEnum):
     auto = 'auto'
     asyncio = 'asyncio'
     rloop = 'rloop'
     uvloop = 'uvloop'
     winloop = 'winloop'
-
-
-class TaskImpl(StrEnum):
-    asyncio = 'asyncio'
-    rust = 'rust'
+    zuvloop = 'zuvloop'
 
 
 class SSLProtocols(StrEnum):

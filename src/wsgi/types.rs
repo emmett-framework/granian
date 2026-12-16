@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::bytes::{BufMut, BytesMut};
 
-use crate::runtime::RuntimeRef;
+use crate::{
+    py::interop::{PyAbortHandle, PyDropGuard},
+    runtime::{Runtime, RuntimeRef},
+};
 
 const LINE_SPLIT: u8 = u8::from_be_bytes(*b"\n");
 
@@ -34,19 +37,11 @@ impl WSGIBody {
         }
     }
 
-    #[allow(clippy::await_holding_lock)]
     async fn fill_buffer(
         stream: Arc<AsyncMutex<Option<http_body_util::BodyStream<body::Incoming>>>>,
         buffer: Arc<Mutex<BytesMut>>,
         buffering: WSGIBodyBuffering,
     ) {
-        let mut buffer = buffer.lock().unwrap();
-        if let WSGIBodyBuffering::Size(size) = buffering
-            && buffer.len() >= size
-        {
-            return;
-        }
-
         let mut guard = stream.lock().await;
         if let Some(stream) = guard.as_mut() {
             match buffering {
@@ -54,14 +49,19 @@ impl WSGIBody {
                     while let Some(chunk) = stream.next().await {
                         let data = chunk.map_or(body::Bytes::new(), |buf| buf.into_data().unwrap_or_default());
                         let has_split = data.contains(&LINE_SPLIT);
-                        buffer.put(data);
+                        buffer.lock().unwrap().put(data);
                         if has_split {
                             break;
                         }
                     }
                 }
                 WSGIBodyBuffering::Size(size) => {
+                    if buffer.lock().unwrap().len() >= size {
+                        return;
+                    }
+
                     while let Some(chunk) = stream.next().await {
+                        let mut buffer = buffer.lock().unwrap();
                         buffer.put(chunk.map_or(body::Bytes::new(), |buf| buf.into_data().unwrap_or_default()));
                         if buffer.len() >= size {
                             break;
@@ -174,5 +174,95 @@ impl WSGIBody {
             .map(|item| PyBytes::new(py, item))
             .collect();
         PyList::new(py, lines)
+    }
+
+    #[pyo3(signature = (size, cb))]
+    fn _read_cb(&self, py: Python, size: Option<usize>, cb: Py<PyAny>) -> PyResult<Option<PyAbortHandle>> {
+        match size {
+            None => {
+                let inner = self.inner.clone();
+                let cbg = PyDropGuard::new(self.rt.clone(), cb);
+                let task = self.rt.spawn(async move {
+                    let mut inner = inner.lock().await;
+                    let data = match inner.take() {
+                        Some(stream) => BodyExt::collect(stream)
+                            .await
+                            .map_or(Bytes::new(), http_body_util::Collected::to_bytes),
+                        None => Bytes::new(),
+                    };
+                    cbg.run(move |py, cb| {
+                        _ = cb.call1(py, (data,));
+                    });
+                });
+                Ok(Some(PyAbortHandle::new(task.abort_handle())))
+            }
+            Some(0) => {
+                cb.call1(py, (Bytes::new(),))?;
+                Ok(None)
+            }
+            Some(size) => {
+                {
+                    let mut buffer = self.buffer.lock().unwrap();
+                    if buffer.len() >= size {
+                        let data = buffer.split_to(size).freeze();
+                        drop(buffer);
+                        cb.call1(py, (data,))?;
+                        return Ok(None);
+                    }
+                }
+
+                let inner = self.inner.clone();
+                let buffer = self.buffer.clone();
+                let cbg = PyDropGuard::new(self.rt.clone(), cb);
+                let task = self.rt.spawn(async move {
+                    WSGIBody::fill_buffer(inner, buffer.clone(), WSGIBodyBuffering::Size(size)).await;
+                    let data = {
+                        let mut buffer = buffer.lock().unwrap();
+                        let limit = buffer.len();
+                        let rsize = if size > limit { limit } else { size };
+                        buffer.split_to(rsize).freeze()
+                    };
+                    cbg.run(move |py, cb| {
+                        _ = cb.call1(py, (data,));
+                    });
+                });
+                Ok(Some(PyAbortHandle::new(task.abort_handle())))
+            }
+        }
+    }
+
+    #[allow(clippy::map_unwrap_or)]
+    fn _readline_cb(&self, py: Python, cb: Py<PyAny>) -> PyResult<Option<PyAbortHandle>> {
+        {
+            let mut buffer = self.buffer.lock().unwrap();
+            if let Some(next_split) = buffer.iter().position(|&c| c == LINE_SPLIT) {
+                let line = buffer.split_to(next_split + 1).freeze();
+                drop(buffer);
+                cb.call1(py, (line,))?;
+                return Ok(None);
+            }
+        }
+
+        let inner = self.inner.clone();
+        let buffer = self.buffer.clone();
+        let cbg = PyDropGuard::new(self.rt.clone(), cb);
+        let task = self.rt.spawn(async move {
+            WSGIBody::fill_buffer(inner, buffer.clone(), WSGIBodyBuffering::Line).await;
+            let line = {
+                let mut buffer = buffer.lock().unwrap();
+                buffer
+                    .iter()
+                    .position(|&c| c == LINE_SPLIT)
+                    .map(|next_split| buffer.split_to(next_split + 1).freeze())
+                    .unwrap_or_else(|| {
+                        let len = buffer.len();
+                        buffer.split_to(len).freeze()
+                    })
+            };
+            cbg.run(move |py, cb| {
+                _ = cb.call1(py, (line,));
+            });
+        });
+        Ok(Some(PyAbortHandle::new(task.abort_handle())))
     }
 }

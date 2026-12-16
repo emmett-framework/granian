@@ -1,6 +1,6 @@
 # RSGI Specification
 
-**Version:** 1.6
+**Version:** 2.0
 
 ## Abstract
 
@@ -18,6 +18,8 @@ RSGI attempts to preserve a simple application interface like ASGI does, while p
 
 As we said, RSGI is not built around the idea of Python handling the lower protocols, and thus its design is not meant to preserve interoperability with ASGI and WSGI: the I/O fundamentals changed, and supporting the previous one would have been a flawed decision since its begin.
 
+RSGI is also not built around a specific Python runtime: the protocol is defined in terms of callbacks, and it's up to servers to expose it to applications in a form that fits the runtime those applications run on.
+
 Its primary goal is to provide a way to write HTTP/1, HTTP/2, HTTP/3 and WebSocket code in Python, taking advantage of an efficient lower protocol.
 
 ## Overview
@@ -27,27 +29,29 @@ RSGI consists of two different components:
 - A protocol server, which terminates sockets and translates them into connections and per-connection objects.
 - An application, which lives inside a protocol server, is called once per connection, and handles connections events as they happen, emitting its own events back when necessary.
 
-Like ASGI, the server hosts the application inside it, and dispatches incoming requests to it in a standardized format; like ASGI applications are asynchronous callables, and they communicate with the server by interacting with awaitable objects. RSGI applications must run as `async`/`await` compatible coroutines (i.e. `asyncio`-compatible) (on the main thread; they are free to use threading or other processes if they need synchronous code).
+Like ASGI, the server hosts the application inside it, and dispatches incoming requests to it in a standardized format. Unlike ASGI, applications are not bound to a specific Python runtime: the server communicates through a protocol defined in terms of callbacks, and exposes it to applications through a *binding*, where the operations that need to wait do so in the way of the runtime the application runs on.
 
 There are two separate parts to an RSGI connection:
 
 - A *connection scope*, like ASGI, which represents a protocol connection to a user and survives until the connection closes.
 - A *connection protocol* interface the application can interact with, that will responsible of trasmitting data from and to the client.
 
-Applications are consequently called and awaited with a connection scope and a connection protocol to interact with. All this happening in an asynchronous event loop.
+Applications are consequently called with a connection scope and a connection protocol to interact with.
 
 Each call of the application callable maps to a single incoming “socket” or connection, and is expected to last the lifetime of that connection plus a little longer if there is cleanup to do.
 
 ## Applications
 
-RSGI applications should be a single async callable:
+RSGI applications should be a single callable:
 
 ```
-coroutine application(scope, protocol)
+function application(scope, protocol)
 ```
 
 - `scope`: the connection scope information, an object that contains type key specifying the protocol that is incoming and the relevant information
-- `protocol`: an object with awaitable methods to communicate data
+- `protocol`: an object with methods to communicate data
+
+The application is called in the way of the runtime it runs on: for instance, on runtimes based on `async`/`await` the application is a coroutine function.
 
 The application is called once per "connection". The definition of a connection and its lifespan are dictated by the protocol specification in question. For example, with HTTP it is one request, whereas for a WebSocket it is a single WebSocket connection.
 
@@ -77,21 +81,18 @@ RSGI compliant servers should prefer the `__rsgi__` method over `__call__` when 
 
 The init method provides a way for RSGI applications to perform initialization operations during server startup.
 
-The signature of `__rsgi_init__` is defined as follows, with the `loop` argument being the Python `asyncio` event loop:
+The signature of `__rsgi_init__` is defined as follows:
 
 ```
-function __rsgi_init__(loop)
+function __rsgi_init__()
 ```
-
-> **Note:** the event loop won't be running at the time the init function gets called
 
 Thus, an application exposing the RSGI init interface might look like the following:
 
 ```python
 class App:
-    def __rsgi_init__(self, loop):
-        some_sync_init_task()
-        loop.run_until_complete(some_async_init_task())
+    def __rsgi_init__(self):
+        some_init_task()
 
     async def __rsgi__(self, scope, protocol):
         # RSGI protocol handling
@@ -101,27 +102,32 @@ class App:
 
 The del method provides a way for RSGI applications to perform cleanup operations during server shutdown.
 
-The signature of `__rsgi_del__` is defined as follows, with the `loop` argument being the Python `asyncio` event loop:
+The signature of `__rsgi_del__` is defined as follows:
 
 ```
-function __rsgi_del__(loop)
+function __rsgi_del__()
 ```
-
-> **Note:** the event loop won't be running at the time the del function gets called
 
 Thus, an application exposing the RSGI del interface might look like the following:
 
 ```python
 class App:
-    def __rsgi_del__(self, loop):
-        some_sync_cleanup_task()
-        loop.run_until_complete(some_async_cleanup_task())
+    def __rsgi_del__(self):
+        some_cleanup_task()
 
     async def __rsgi__(self, scope, protocol):
         # RSGI protocol handling
 ```
 
 ## Protocols
+
+Every protocol sub-specification defines a connection scope and a *protocol interface*: an object where the operations that need to wait accept callbacks.
+
+Methods accepting callbacks don't wait for the operation to complete: they return a *handle*, a callable accepting no arguments that cancels the pending operation. When a method accepts both a success callback and an error callback, the server calls either the first or the latter, never both, and only once. Error callbacks are called with no arguments.
+
+Applications don't interact with the protocol interface directly, but with the *binding interface* the server exposes for the runtime the application runs on. A binding interface provides the same methods of the protocol interface, with the difference that the ones accepting callbacks wait for the operation to complete, in the way of the runtime: they accept no callbacks, and they return what the success callback would have received. For instance, a `read(on_data, on_error) -> handle` method in the protocol interface becomes `read() -> data` in the binding interface.
+
+When a method is called in violation of the protocol, it raises an exception. In binding interfaces, a method also raises an exception when the protocol interface would have called the error callback. The exception classes are defined by the server, and inherit from `RuntimeError`.
 
 ### HTTP protocol
 
@@ -165,49 +171,69 @@ And here are descriptions for the upper attributes:
 
 #### HTTP protocol interface
 
-HTTP protocol object implements two awaitable methods to receive the request body, five different methods to send data, and one awaitable method to wait for client disconnection, in particular:
+HTTP protocol object implements two methods to receive the request body, six different methods to send data, one method to watch for client disconnection, and one method to close the protocol, in particular:
 
-- `__call__` to receive the entire body in `bytes` format
-- `__aiter__` to receive the body in `bytes` chunks
-- `client_disconnect` to watch for client disconnection
-- `response_empty` to send back an empty response
-- `response_str` to send back a response with a `str` body
-- `response_bytes` to send back a response with `bytes` body
-- `response_file` to send back a file response (from its path)
-- `response_file_range` to send back a file range response (from its path)
-- `response_stream` to start a stream response
+- `read` to receive the entire body in `bytes` format
+- `reader` to receive the body in `bytes` chunks
+- `watch` to watch for client disconnection
+- `write` to send back an empty response
+- `write_str` to send back a response with a `str` body
+- `write_bytes` to send back a response with `bytes` body
+- `write_file` to send back a file response (from its path)
+- `write_file_range` to send back a file range response (from its path)
+- `writer` to start a stream response
+- `close` to tell the server the application is done with the request
 
 All the upper-mentioned response methods accepts an integer `status` parameter, a list of string tuples for the `headers` parameter, and the relevant typed `body` parameter (if applicable):
 
 ```
-coroutine __call__() -> body
-asynciterator __aiter__() -> body chunks
-coroutine client_disconnect()
-function response_empty(status, headers)
-function response_str(status, headers, body)
-function response_bytes(status, headers, body)
-function response_file(status, headers, file)
-function response_file_range(status, headers, file, start, end)
-function response_stream(status, headers) -> transport
+function read(on_data, on_error) -> handle
+function reader() -> reader
+function watch(on_disconnect) -> handle
+function write(status, headers)
+function write_str(status, headers, body)
+function write_bytes(status, headers, body)
+function write_file(status, headers, file)
+function write_file_range(status, headers, file, start, end)
+function writer(status, headers) -> writer
+function close()
 ```
 
-The `response_file_range` method accepts the additional `start` and `end` parameters, which represent the initial and final positions of the range to read from the file. The range is inclusive of the start and exclusive of the end (as the stdlib `range` function).
+The `read` method calls `on_data` with the entire body, or `on_error` if reading the body failed. In case the body was already consumed there's nothing to wait for: `read` returns `None` in place of the handle, and no callback gets called.
 
-> **Note:** for both `response_file` and `response_file_range` methods, the RSGI protocol delegates the responsibility of producing correct headers to the application.
-
-The `response_stream` method will return a *transport object*, which implements the async messaging interfaces, specifically:
-
-- a `send_bytes` awaitable method to produce outgoing messages from `bytes` content
-- a `send_str` awaitable method to produce outgoing messages from `str` content
+The `reader` method will return a *reader object*, which implements a single method:
 
 ```
-coroutine send_bytes(bytes)
-coroutine send_str(str)
+function read(on_data, on_error) -> handle
 ```
 
-The `client_disconnect` method will return a future that resolve ones the client has disconnected.
+The `on_data` callback is called with two arguments: a `bytes` chunk of the body, and a boolean flag telling whether the body is over. When the flag is set, the chunk is the last one, and it might be empty. The `on_error` callback is called if reading the body failed. Once the body is over, or reading it failed, the reader can't be used anymore: any following `read` will call `on_error`. In binding interfaces, the reader object can also be iterated to receive the chunks.
 
-> **Note:** as HTTP supports keep-alived connections, the lifecycle of the client connection might not be the same of the single request. This is why the RSGI specification doesn't imply `client_disconnect` should resolve in case a client sends multiple requests within the same connection, and thus the protocol delegates to the application the responsibility to cancel the disconnection watcher once the response is sent.
+Calling `reader` when the body was already consumed is a protocol violation.
+
+The `watch` method calls `on_disconnect`, with no arguments, once the client has disconnected. In case the disconnection was already notified there's nothing to wait for: `watch` returns `None` in place of the handle, and the callback doesn't get called.
+
+> **Note:** as HTTP supports keep-alived connections, the lifecycle of the client connection might not be the same of the single request. This is why the RSGI specification doesn't imply `watch` should notify in case a client sends multiple requests within the same connection, and thus the protocol delegates to the application the responsibility to cancel the disconnection watcher once the response is sent.
+
+Only one response can be sent: once a response method was called, any following call to `write`, `write_str`, `write_bytes`, `write_file` and `write_file_range` is ignored, while calling `writer` is a protocol violation.
+
+The `write_file_range` method accepts the additional `start` and `end` parameters, which represent the initial and final positions of the range to read from the file. The range is inclusive of the start and exclusive of the end (as the stdlib `range` function).
+
+> **Note:** for both `write_file` and `write_file_range` methods, the RSGI protocol delegates the responsibility of producing correct headers to the application.
+
+The `writer` method will return a *writer object*, which implements three methods:
+
+```
+function write_bytes(bytes, on_done, on_error) -> handle
+function write_str(str, on_done, on_error) -> handle
+function abort() -> bool
+```
+
+The `on_done` callback is called, with no arguments, once the content was accepted for delivery. The `on_error` callback is called if the response stream is closed or was aborted.
+
+The `abort` method interrupts the response stream, in a way the client can tell the response is incomplete. It returns a boolean telling whether the call interrupted the stream. Once the stream was aborted, any following write calls `on_error`.
+
+The `close` method tells the server the application is done with the request. If no response was sent at that point, the server sends back an empty response with a `500` status. This method is not part of the binding interface: is responsibility of the binding to call it once the application is done.
 
 ### Websocket protocol
 
@@ -249,27 +275,33 @@ And here are descriptions for the upper attributes:
 
 #### Websocket protocol interface
 
-Websocket protocol object implements two interface methods for applications:
+Websocket protocol object implements two interface methods:
 
-- the `accept` awaitable method
+- the `accept` method
 - the `close` method
 
 ```
-coroutine accept() -> transport
+function accept(on_accept, on_error) -> handle
 function close(status)
 ```
 
-The `accept` awaitable method will return a *transport object*, which implements the async messaging interfaces, specifically:
+The `accept` method calls `on_accept` with two arguments, a *reader object* and a *writer object*, or `on_error` if the connection couldn't be accepted. Calling `accept` more than once is a protocol violation.
 
-- a `receive` awaitable method which returns a single incoming message
-- a `send_bytes` awaitable method to produce outgoing messages from `bytes` content
-- a `send_str` awaitable method to produce outgoing messages from `str` content
+The reader object implements a single method, which calls `on_message` with a single incoming message, or `on_error` if the message couldn't be received:
 
 ```
-coroutine receive() -> message
-coroutine send_bytes(bytes)
-coroutine send_str(str)
+function read(on_message, on_error) -> handle
 ```
+
+The writer object implements two methods to produce outgoing messages, from `bytes` and `str` contents respectively. The `on_done` callback is called, with no arguments, once the message was sent, and `on_error` if the message couldn't be sent:
+
+```
+function write_bytes(bytes, on_done, on_error) -> handle
+function write_str(str, on_done, on_error) -> handle
+function close(code)
+```
+
+The `close` method closes the writer, with `code` being the one sent to the client in the close frame. Once closed, the writer can't be used anymore: any following write will call `on_error`.
 
 In RSGI websockets' incoming messages consist of objects with the form:
 

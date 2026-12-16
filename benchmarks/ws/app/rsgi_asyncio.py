@@ -8,22 +8,22 @@ clients = set()
 
 def broadcast(message):
     tasks = []
-    for ws in list(clients):
-        tasks.append(asyncio.ensure_future(ws.send_bytes(message)))
+    for tx in list(clients):
+        tasks.append(asyncio.ensure_future(tx.write_str(message)))
     return asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def app(scope, protocol):
-    trx = await protocol.accept()
-    clients.add(trx)
+    rx, tx = await protocol.accept()
+    clients.add(tx)
 
     try:
         while True:
-            message = await trx.receive()
+            message = await rx.read()
             if message.kind == WebsocketMessageType.close:
                 break
             await broadcast(message.data)
 
     finally:
-        clients.remove(trx)
+        clients.remove(tx)
         protocol.close()

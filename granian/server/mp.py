@@ -8,7 +8,6 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-from .._futures import _future_watcher_wrapper, _new_cbscheduler
 from .._granian import (
     ASGIWorker,
     IPCReceiverHandle,
@@ -21,9 +20,11 @@ from .._granian import (
 )
 from .._internal import load_env
 from .._types import SSLCtx
-from ..asgi import LifespanProtocol, _callback_wrapper as _asgi_call_wrap
-from ..rsgi import _callback_wrapper as _rsgi_call_wrap, _callbacks_from_target as _rsgi_cbs_from_target
-from ..wsgi import _callback_wrapper as _wsgi_call_wrap
+from ..asgi import impl as _asgi_impl
+from ..rsgi import impl as _rsgi_impl
+from ..rsgi._impl import _callbacks_from_target as _rsgi_cbs_from_target
+from ..wsgi import impl as _wsgi_impl
+from ._runtimes import _trio_run
 from .common import (
     WORKERS_METHODS,
     AbstractServer,
@@ -32,8 +33,8 @@ from .common import (
     HTTP2Settings,
     HTTPModes,
     Interfaces,
+    PyRuntimes,
     RuntimeModes,
-    TaskImpl,
     configure_logging,
     logger,
     setproctitle,
@@ -88,7 +89,7 @@ class WorkerProcess(AbstractWorker):
                 os.set_blocking(_ipc_fd, False)
                 _ipc_handle = IPCSenderHandle(_ipc_fd)
 
-            loop = loops.get(loop_impl)
+            loop = loops.get(loop_impl) if loop_impl else None
             callback = callback_loader()
             return target(worker_id, callback, sock, _ipc_handle, loop, *args, **kwargs)
 
@@ -114,7 +115,7 @@ class WorkerProcess(AbstractWorker):
 class MPServer(AbstractServer[WorkerProcess]):
     @staticmethod
     @WorkerProcess.wrap_target
-    def _spawn_asgi_worker(
+    def _spawn_asgi_asyncio_worker(
         worker_id: int,
         callback: Any,
         sock: Any,
@@ -125,8 +126,7 @@ class MPServer(AbstractServer[WorkerProcess]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
-        task_impl: TaskImpl,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -139,7 +139,7 @@ class MPServer(AbstractServer[WorkerProcess]):
     ):
         from granian._signals import set_loop_signals
 
-        wcallback = _future_watcher_wrapper(_asgi_call_wrap(callback, scope_opts, {}, log_access_fmt))
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, {}, scope_opts, log_access_fmt)
         shutdown_event = set_loop_signals(loop)
         evp = asyncio.Event()
 
@@ -160,8 +160,8 @@ class MPServer(AbstractServer[WorkerProcess]):
             ipc,
             runtime_threads,
             runtime_blocking_threads,
-            blocking_threads,
-            blocking_threads_idle_timeout,
+            1,
+            0,
             backpressure,
             http_mode,
             http1_settings,
@@ -172,13 +172,12 @@ class MPServer(AbstractServer[WorkerProcess]):
             metrics,
         )
         serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
-        scheduler = _new_cbscheduler(loop, wcallback, impl_asyncio=task_impl == TaskImpl.asyncio)
-        serve(scheduler, loop, shutdown_event)
+        serve(app_builder.build(bool(log_access_fmt)), loop, shutdown_event)
         loop.run_until_complete(_main())
 
     @staticmethod
     @WorkerProcess.wrap_target
-    def _spawn_asgi_lifespan_worker(
+    def _spawn_asgi_asyncio_lifespan_worker(
         worker_id: int,
         callback: Any,
         sock: Any,
@@ -189,8 +188,7 @@ class MPServer(AbstractServer[WorkerProcess]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
-        task_impl: TaskImpl,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -203,10 +201,8 @@ class MPServer(AbstractServer[WorkerProcess]):
     ):
         from granian._signals import set_loop_signals
 
-        lifespan_handler = LifespanProtocol(callback)
-        wcallback = _future_watcher_wrapper(
-            _asgi_call_wrap(callback, scope_opts, lifespan_handler.state, log_access_fmt)
-        )
+        lifespan_handler = _asgi_impl.AsyncIOLifespanProtocol(callback)
+        app_builder = _asgi_impl.AsyncIOASGIApp(callback, loop, lifespan_handler.state, scope_opts, log_access_fmt)
         shutdown_event = set_loop_signals(loop)
         evp = asyncio.Event()
 
@@ -232,8 +228,8 @@ class MPServer(AbstractServer[WorkerProcess]):
             ipc,
             runtime_threads,
             runtime_blocking_threads,
-            blocking_threads,
-            blocking_threads_idle_timeout,
+            1,
+            0,
             backpressure,
             http_mode,
             http1_settings,
@@ -244,14 +240,13 @@ class MPServer(AbstractServer[WorkerProcess]):
             metrics,
         )
         serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
-        scheduler = _new_cbscheduler(loop, wcallback, impl_asyncio=task_impl == TaskImpl.asyncio)
-        serve(scheduler, loop, shutdown_event)
+        serve(app_builder.build(bool(log_access_fmt)), loop, shutdown_event)
         loop.run_until_complete(_main())
         loop.run_until_complete(lifespan_handler.shutdown())
 
     @staticmethod
     @WorkerProcess.wrap_target
-    def _spawn_rsgi_worker(
+    def _spawn_asgi_trio_worker(
         worker_id: int,
         callback: Any,
         sock: Any,
@@ -262,8 +257,121 @@ class MPServer(AbstractServer[WorkerProcess]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
-        task_impl: TaskImpl,
+        backpressure: tuple[int, int, int],
+        http_mode: HTTPModes,
+        http1_settings: HTTP1Settings | None,
+        http2_settings: HTTP2Settings | None,
+        websockets: bool,
+        static_path: tuple[str, str, str | None] | None,
+        log_access_fmt: str | None,
+        ssl_ctx: SSLCtx,
+        scope_opts: dict[str, Any],
+        metrics: Any,
+    ):
+        from granian._signals import set_sync_signals
+
+        app_builder = _asgi_impl.TrioASGIApp(callback, {}, scope_opts, log_access_fmt)
+        shutdown_event = set_sync_signals()
+
+        def _noop():
+            pass
+
+        def _serve():
+            worker = ASGIWorker(
+                worker_id,
+                sock,
+                ipc,
+                runtime_threads,
+                runtime_blocking_threads,
+                1,
+                0,
+                backpressure,
+                http_mode,
+                http1_settings,
+                http2_settings,
+                websockets,
+                static_path,
+                *ssl_ctx,
+                metrics,
+            )
+            serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
+            serve(app_builder.build(bool(log_access_fmt)), None, shutdown_event)
+
+        _trio_run(shutdown_event, _noop, _serve, _noop)
+
+    @staticmethod
+    @WorkerProcess.wrap_target
+    def _spawn_asgi_trio_lifespan_worker(
+        worker_id: int,
+        callback: Any,
+        sock: Any,
+        ipc: Any,
+        loop: Any,
+        runtime_mode: RuntimeModes,
+        runtime_threads: int,
+        runtime_blocking_threads: int | None,
+        blocking_threads: int,
+        blocking_threads_idle_timeout: int,
+        backpressure: tuple[int, int, int],
+        http_mode: HTTPModes,
+        http1_settings: HTTP1Settings | None,
+        http2_settings: HTTP2Settings | None,
+        websockets: bool,
+        static_path: tuple[str, str, str | None] | None,
+        log_access_fmt: str | None,
+        ssl_ctx: SSLCtx,
+        scope_opts: dict[str, Any],
+        metrics: Any,
+    ):
+        from granian._signals import set_sync_signals
+
+        lifespan_handler = _asgi_impl.TrioLifespanProtocol(callback)
+        app_builder = _asgi_impl.TrioASGIApp(callback, lifespan_handler.state, scope_opts, log_access_fmt)
+        shutdown_event = set_sync_signals()
+
+        def _init():
+            lifespan_handler.startup()
+            if lifespan_handler.interrupt:
+                logger.error('ASGI lifespan startup failed', exc_info=lifespan_handler.exc)
+                sys.exit(1)
+
+        def _serve():
+            worker = ASGIWorker(
+                worker_id,
+                sock,
+                ipc,
+                runtime_threads,
+                runtime_blocking_threads,
+                1,
+                0,
+                backpressure,
+                http_mode,
+                http1_settings,
+                http2_settings,
+                websockets,
+                static_path,
+                *ssl_ctx,
+                metrics,
+            )
+            serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
+            serve(app_builder.build(bool(log_access_fmt)), None, shutdown_event)
+
+        _trio_run(shutdown_event, _init, _serve, lifespan_handler.shutdown)
+
+    @staticmethod
+    @WorkerProcess.wrap_target
+    def _spawn_rsgi_asyncio_worker(
+        worker_id: int,
+        callback: Any,
+        sock: Any,
+        ipc: Any,
+        loop: Any,
+        runtime_mode: RuntimeModes,
+        runtime_threads: int,
+        runtime_blocking_threads: int | None,
+        blocking_threads: int,
+        blocking_threads_idle_timeout: int,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -277,7 +385,7 @@ class MPServer(AbstractServer[WorkerProcess]):
         from granian._signals import set_loop_signals
 
         callback, callback_init, callback_del = _rsgi_cbs_from_target(callback)
-        wcallback = _future_watcher_wrapper(_rsgi_call_wrap(callback, log_access_fmt))
+        app_builder = _rsgi_impl.AsyncIORSGIApp(callback, loop, log_access_fmt)
         shutdown_event = set_loop_signals(loop)
         evp = asyncio.Event()
 
@@ -292,7 +400,7 @@ class MPServer(AbstractServer[WorkerProcess]):
 
         shutdown_event.add_cb(shutdown_glue)
 
-        callback_init(loop)
+        callback_init()
 
         worker = RSGIWorker(
             worker_id,
@@ -300,8 +408,9 @@ class MPServer(AbstractServer[WorkerProcess]):
             ipc,
             runtime_threads,
             runtime_blocking_threads,
-            blocking_threads,
-            blocking_threads_idle_timeout,
+            1,
+            0,
+            False,
             backpressure,
             http_mode,
             http1_settings,
@@ -312,10 +421,127 @@ class MPServer(AbstractServer[WorkerProcess]):
             metrics,
         )
         serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
-        scheduler = _new_cbscheduler(loop, wcallback, impl_asyncio=task_impl == TaskImpl.asyncio)
-        serve(scheduler, loop, shutdown_event)
+        serve(app_builder.build(bool(log_access_fmt)), loop, shutdown_event)
         loop.run_until_complete(_main())
-        callback_del(loop)
+        callback_del()
+
+    @staticmethod
+    @WorkerProcess.wrap_target
+    def _spawn_rsgi_sync_worker(
+        worker_id: int,
+        callback: Any,
+        sock: Any,
+        ipc: Any,
+        loop: Any,
+        runtime_mode: RuntimeModes,
+        runtime_threads: int,
+        runtime_blocking_threads: int | None,
+        blocking_threads: int,
+        blocking_threads_idle_timeout: int,
+        backpressure: tuple[int, int, int],
+        http_mode: HTTPModes,
+        http1_settings: HTTP1Settings | None,
+        http2_settings: HTTP2Settings | None,
+        websockets: bool,
+        static_path: tuple[str, str, str | None] | None,
+        log_access_fmt: str | None,
+        ssl_ctx: SSLCtx,
+        scope_opts: dict[str, Any],
+        metrics: Any,
+    ):
+        from granian._signals import set_sync_signals
+
+        callback, callback_init, callback_del = _rsgi_cbs_from_target(callback)
+        app_builder = _rsgi_impl.SyncRSGIApp(callback, log_access_fmt)
+        shutdown_event = set_sync_signals()
+        evp = threading.Event()
+
+        def _main():
+            evp.wait()
+
+        def shutdown_glue():
+            evp.set()
+
+        shutdown_event.add_cb(shutdown_glue)
+
+        callback_init()
+
+        worker = RSGIWorker(
+            worker_id,
+            sock,
+            ipc,
+            runtime_threads,
+            runtime_blocking_threads,
+            blocking_threads,
+            blocking_threads_idle_timeout,
+            True,
+            backpressure,
+            http_mode,
+            http1_settings,
+            http2_settings,
+            websockets,
+            static_path,
+            *ssl_ctx,
+            metrics,
+        )
+        serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
+        serve(app_builder.build(bool(log_access_fmt)), None, shutdown_event)
+        _main()
+        callback_del()
+
+    @staticmethod
+    @WorkerProcess.wrap_target
+    def _spawn_rsgi_trio_worker(
+        worker_id: int,
+        callback: Any,
+        sock: Any,
+        ipc: Any,
+        loop: Any,
+        runtime_mode: RuntimeModes,
+        runtime_threads: int,
+        runtime_blocking_threads: int | None,
+        blocking_threads: int,
+        blocking_threads_idle_timeout: int,
+        backpressure: tuple[int, int, int],
+        http_mode: HTTPModes,
+        http1_settings: HTTP1Settings | None,
+        http2_settings: HTTP2Settings | None,
+        websockets: bool,
+        static_path: tuple[str, str, str | None] | None,
+        log_access_fmt: str | None,
+        ssl_ctx: SSLCtx,
+        scope_opts: dict[str, Any],
+        metrics: Any,
+    ):
+        from granian._signals import set_sync_signals
+
+        callback, callback_init, callback_del = _rsgi_cbs_from_target(callback)
+        app_builder = _rsgi_impl.TrioRSGIApp(callback, log_access_fmt)
+        shutdown_event = set_sync_signals()
+
+        def _serve():
+            worker = RSGIWorker(
+                worker_id,
+                sock,
+                ipc,
+                runtime_threads,
+                runtime_blocking_threads,
+                1,
+                0,
+                False,
+                backpressure,
+                http_mode,
+                http1_settings,
+                http2_settings,
+                websockets,
+                static_path,
+                *ssl_ctx,
+                metrics,
+            )
+            serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
+            serve(app_builder.build(bool(log_access_fmt)), None, shutdown_event)
+
+        _trio_run(shutdown_event, callback_init, _serve, callback_del)
 
     @staticmethod
     @WorkerProcess.wrap_target
@@ -330,8 +556,7 @@ class MPServer(AbstractServer[WorkerProcess]):
         runtime_blocking_threads: int | None,
         blocking_threads: int,
         blocking_threads_idle_timeout: int,
-        backpressure: int,
-        task_impl: TaskImpl,
+        backpressure: tuple[int, int, int],
         http_mode: HTTPModes,
         http1_settings: HTTP1Settings | None,
         http2_settings: HTTP2Settings | None,
@@ -344,7 +569,7 @@ class MPServer(AbstractServer[WorkerProcess]):
     ):
         from granian._signals import set_sync_signals
 
-        wcallback = _wsgi_call_wrap(callback, scope_opts, log_access_fmt)
+        app_builder = _wsgi_impl.ThreadingWSGIApp(callback, scope_opts, log_access_fmt)
         shutdown_event = set_sync_signals()
         evp = threading.Event()
 
@@ -373,9 +598,62 @@ class MPServer(AbstractServer[WorkerProcess]):
             metrics,
         )
         serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
-        scheduler = _new_cbscheduler(loop, wcallback, impl_asyncio=task_impl == TaskImpl.asyncio)
-        serve(scheduler, loop, shutdown_event)
+        serve(app_builder.build(bool(log_access_fmt)), loop, shutdown_event)
         _main()
+
+    @staticmethod
+    @WorkerProcess.wrap_target
+    def _spawn_wsgi_gevent_worker(
+        worker_id: int,
+        callback: Any,
+        sock: Any,
+        ipc: Any,
+        loop: Any,
+        runtime_mode: RuntimeModes,
+        runtime_threads: int,
+        runtime_blocking_threads: int | None,
+        blocking_threads: int,
+        blocking_threads_idle_timeout: int,
+        backpressure: tuple[int, int, int],
+        http_mode: HTTPModes,
+        http1_settings: HTTP1Settings | None,
+        http2_settings: HTTP2Settings | None,
+        websockets: bool,
+        static_path: tuple[str, str, str | None] | None,
+        log_access_fmt: str | None,
+        ssl_ctx: SSLCtx,
+        scope_opts: dict[str, Any],
+        metrics: Any,
+    ):
+        from gevent import get_hub
+
+        from granian._signals import set_sync_signals
+
+        hub = get_hub()
+        app_builder = _wsgi_impl.GeventWSGIApp(callback, hub, scope_opts, log_access_fmt)
+        shutdown_event = set_sync_signals()
+        stop = hub.loop.async_()
+        shutdown_event.add_cb(stop.send)
+
+        worker = WSGIWorker(
+            worker_id,
+            sock,
+            ipc,
+            runtime_threads,
+            runtime_blocking_threads,
+            1,
+            0,
+            backpressure,
+            http_mode,
+            http1_settings,
+            http2_settings,
+            static_path,
+            *ssl_ctx,
+            metrics,
+        )
+        serve = getattr(worker, WORKERS_METHODS[runtime_mode][(sock[0] or sock[1]).is_uds()])
+        serve(app_builder.build(bool(log_access_fmt)), None, shutdown_event)
+        hub.wait(stop)
 
     def _init_shared_socket(self):
         super()._init_shared_socket()
@@ -466,7 +744,7 @@ class MPServer(AbstractServer[WorkerProcess]):
                 # NOTE: given we use IPC only for metrics right now, let's share the pipe
                 #       only if metrics collection is actually enabled.
                 self._ipc[idx][1] if self.metrics_enabled else None,
-                self.loop,
+                self.loop if self.pyruntime == PyRuntimes.asyncio else None,
                 self.log_enabled,
                 self.log_level,
                 self.log_config,
@@ -476,8 +754,7 @@ class MPServer(AbstractServer[WorkerProcess]):
                 self.runtime_blocking_threads,
                 self.blocking_threads,
                 self.blocking_threads_idle_timeout,
-                self.backpressure,
-                self.task_impl,
+                (self.backpressure, self.backpressure_timeout, self.backpressure_response),
                 self.http,
                 self.http1_settings,
                 self.http2_settings,
@@ -496,7 +773,7 @@ class MPServer(AbstractServer[WorkerProcess]):
         target_loader: Callable[..., Callable[..., Any]] | None = None,
         wrap_loader: bool = True,
     ):
-        if self.interface == Interfaces.WSGI:
+        if self.pyruntime == PyRuntimes.threading:
             if self.blocking_threads > (multiprocessing.cpu_count() * 2 + 1):
                 logger.warning(
                     f'Configuration allows spawning up to {self.blocking_threads} Python threads, '
@@ -510,4 +787,27 @@ class MPServer(AbstractServer[WorkerProcess]):
             self.metrics_enabled = False
             logger.warn('Metrics are not available in Windows, ignoring.')
 
-        super().serve(spawn_target, target_loader, wrap_loader)
+        super().serve(
+            spawn_target,
+            target_loader,
+            wrap_loader,
+            {
+                Interfaces.ASGI: {
+                    PyRuntimes.asyncio: (self._spawn_asgi_asyncio_lifespan_worker, None),
+                    PyRuntimes.trio: (self._spawn_asgi_trio_lifespan_worker, None),
+                },
+                Interfaces.ASGINL: {
+                    PyRuntimes.asyncio: (self._spawn_asgi_asyncio_worker, None),
+                    PyRuntimes.trio: (self._spawn_asgi_trio_worker, None),
+                },
+                Interfaces.RSGI: {
+                    PyRuntimes.asyncio: (self._spawn_rsgi_asyncio_worker, None),
+                    PyRuntimes.threading: (self._spawn_rsgi_sync_worker, None),
+                    PyRuntimes.trio: (self._spawn_rsgi_trio_worker, None),
+                },
+                Interfaces.WSGI: {
+                    PyRuntimes.gevent: (self._spawn_wsgi_gevent_worker, None),
+                    PyRuntimes.threading: (self._spawn_wsgi_worker, None),
+                },
+            },
+        )

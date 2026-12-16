@@ -93,31 +93,3 @@ async def test_file(asgi_server, runtime_mode):
     assert res.status_code == 200
     assert res.headers['content-type'] == 'image/png'
     assert res.headers['content-length'] == '95'
-
-
-@pytest.mark.asyncio
-@pytest.mark.skipif(bool(os.getenv('PGO_RUN')), reason='PGO build')
-@pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
-async def test_sniffio(asgi_server, runtime_mode):
-    async with asgi_server(runtime_mode, ws=False, task_impl='rust') as port:
-        res = httpx.get(f'http://localhost:{port}/sniffio')
-
-    assert res.status_code == 200
-    assert res.text == 'asyncio'
-
-
-@pytest.mark.asyncio
-@pytest.mark.skipif(bool(os.getenv('PGO_RUN')), reason='PGO build')
-@pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
-async def test_timeout(asgi_server, runtime_mode):
-    async with asgi_server(runtime_mode, ws=False, task_impl='rust') as port:
-        res = httpx.get(f'http://localhost:{port}/timeout_n')
-
-    assert res.status_code == 200
-    assert res.text == 'ok'
-
-    async with asgi_server(runtime_mode, ws=False, task_impl='rust') as port:
-        res = httpx.get(f'http://localhost:{port}/timeout_w')
-
-    assert res.status_code == 200
-    assert res.text == 'timeout'

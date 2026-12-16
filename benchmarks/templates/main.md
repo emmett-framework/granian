@@ -13,8 +13,8 @@ Unless otherwise specified in the specific benchmark section, Granian is run:
 
 - Using default configuration, thus:
   - 1 worker
-  - 1 runtime thread
-- With `--runtime-mode` set to `auto`
+  - `auto` runtime mode
+- With `--runtime-threads 2`
 - With `--http 1` flag
 - With `--no-ws` flag
 - With `uvloop` event-loop on async protocols
@@ -38,4 +38,4 @@ Tests are peformed using `oha` utility, with the concurrency specified in the sp
 - [Concurrency benchmarks](./concurrency.md)
 - [Versus 3rd party servers](./vs.md)
 - [AsyncIO-specific benchmarks](./asyncio.md)
-- [Python versions](./pyver.md)
+- [Python runtimes](./runtimes.md)

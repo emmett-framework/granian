@@ -1,6 +1,5 @@
-import asyncio
 import pathlib
-import sys
+import time
 
 
 HEADERS = [('content-type', 'text/plain; charset=utf-8')]
@@ -25,8 +24,8 @@ MEDIA_PATH = str(pathlib.Path(__file__).parent / 'assets' / 'media.jpg')
 def b_builder(size):
     body = BODY_BYTES[size]
 
-    async def route(scope, proto):
-        proto.response_bytes(200, HEADERS, body)
+    def route(scope, proto):
+        proto.write_bytes(200, HEADERS, body)
 
     return route
 
@@ -34,38 +33,38 @@ def b_builder(size):
 def s_builder(size):
     body = BODY_STR[size]
 
-    async def route(scope, proto):
-        proto.response_str(200, HEADERS, body)
+    def route(scope, proto):
+        proto.write_str(200, HEADERS, body)
 
     return route
 
 
-async def echo(scope, proto):
-    proto.response_bytes(200, HEADERS, await proto())
+def echo(scope, proto):
+    proto.write_bytes(200, HEADERS, proto.read())
 
 
-async def echo_iter(scope, proto):
-    trx = proto.response_stream(200, HEADERS)
-    async for chunk in proto:
-        await trx.send_bytes(chunk)
+def echo_iter(scope, proto):
+    trx = proto.writer(200, HEADERS)
+    for chunk in proto.reader():
+        trx.write_bytes(chunk)
 
 
-async def file(scope, proto):
-    proto.response_file(200, HEADERS_MEDIA, MEDIA_PATH)
+def file(scope, proto):
+    proto.write_file(200, HEADERS_MEDIA, MEDIA_PATH)
 
 
 def io_builder(wait):
     wait = wait / 1000
 
-    async def io(scope, proto):
-        await asyncio.sleep(wait)
-        proto.response_bytes(200, HEADERS, BODY_BYTES[10])
+    def io(scope, proto):
+        time.sleep(wait)
+        proto.write_bytes(200, HEADERS, BODY_BYTES[10])
 
     return io
 
 
-async def handle_404(scope, proto):
-    proto.response_str(404, HEADERS, 'not found')
+def handle_404(scope, proto):
+    proto.write_str(404, HEADERS, 'not found')
 
 
 routes = {
@@ -88,13 +87,3 @@ routes = {
 def app(scope, proto):
     handler = routes.get(scope.path, handle_404)
     return handler(scope, proto)
-
-
-def granian(wrk, thr):
-    from granian import Granian
-
-    Granian('rsgi:app', workers=int(wrk), threads=int(thr), interface='rsgi').serve()
-
-
-if __name__ == '__main__':
-    granian(sys.argv[1], sys.argv[2])

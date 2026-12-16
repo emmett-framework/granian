@@ -8,9 +8,7 @@ use hyper::{
 use pyo3::{prelude::*, pybacked::PyBackedBytes, types::PyDict};
 use std::{
     borrow::Cow,
-    pin::Pin,
     sync::{Arc, Mutex, atomic},
-    task::{Context, Poll},
 };
 use tokio::{
     fs::File,
@@ -24,62 +22,16 @@ use super::{
     types::ASGIMessageType,
 };
 use crate::{
-    conversion::FutureResultToPy,
-    http::{HTTPResponse, HTTPResponseBody, HV_SERVER, response_404},
-    runtime::{
-        Runtime, RuntimeRef, done_future_into_py, empty_future_into_py, err_future_into_py, future_into_py_futlike,
-    },
+    http::{HTTPResponse, HTTPResponseBody, HV_SERVER, response_404, response_500},
+    py::interop::{PyAbortHandle, PyDropGuard},
+    runtime::{Runtime, RuntimeRef},
+    utils::ResponseBodyStream,
     ws::{HyperWebsocket, UpgradeData, WSRxStream, WSTxStream},
 };
 
 const EMPTY_BYTES: Cow<[u8]> = Cow::Borrowed(b"");
 const EMPTY_STRING: String = String::new();
 static WS_SUBPROTO_HNAME: &str = "Sec-WebSocket-Protocol";
-
-struct ResponseBodyStream {
-    inner: mpsc::Receiver<Result<body::Bytes>>,
-    closed: Arc<SetOnce<()>>,
-}
-
-impl Drop for ResponseBodyStream {
-    fn drop(&mut self) {
-        _ = self.closed.set(());
-    }
-}
-
-impl body::Body for ResponseBodyStream {
-    type Data = body::Bytes;
-    type Error = anyhow::Error;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<body::Frame<Self::Data>, Self::Error>>> {
-        self.inner
-            .poll_recv(cx)
-            .map(|item| item.map(|data| data.map(body::Frame::data)))
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.inner.is_closed() && self.inner.is_empty()
-    }
-
-    fn size_hint(&self) -> body::SizeHint {
-        body::SizeHint::default()
-    }
-}
-
-impl ResponseBodyStream {
-    fn new(notify: Arc<SetOnce<()>>) -> (mpsc::Sender<Result<body::Bytes>>, Self) {
-        //: chan capacity 2 (the actual number we need for pipelining) * 2 to have some "margin"
-        let (body_tx, body_rx) = mpsc::channel::<Result<body::Bytes>>(4);
-        let slf = Self {
-            inner: body_rx,
-            closed: notify,
-        };
-        (body_tx, slf)
-    }
-}
 
 #[pyclass(frozen, module = "granian._granian")]
 pub(crate) struct ASGIHTTPProtocol {
@@ -150,7 +102,7 @@ impl ASGIHTTPProtocol {
                 let tx_waiter = self.flow_tx_waiter.clone();
                 let rx_closed = self.flow_rx_closed.clone();
 
-                return future_into_py_futlike(self.rt.clone(), py, async move {
+                return crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
                     match tx.send(frame).await {
                         Ok(()) => {
                             if close {
@@ -164,7 +116,7 @@ impl ASGIHTTPProtocol {
                             _ = tx_waiter.set(());
                         }
                     }
-                    FutureResultToPy::None
+                    crate::py::asyncio::FutureResultToPy::None
                 });
             }
             Err(err) => {
@@ -175,7 +127,58 @@ impl ASGIHTTPProtocol {
             }
         }
 
-        empty_future_into_py(py)
+        crate::py::asyncio::empty_future_into_asyncio(py)
+    }
+
+    #[inline]
+    fn send_body_cb(
+        &self,
+        tx: mpsc::Sender<Result<body::Bytes>>,
+        body: Box<[u8]>,
+        close: bool,
+        cb: Py<PyAny>,
+    ) -> Option<PyAbortHandle> {
+        let frame = body.into();
+        match tx.try_send(Ok(frame)) {
+            Ok(()) => {
+                if close {
+                    _ = self.flow_tx_waiter.set(());
+                }
+            }
+            Err(mpsc::error::TrySendError::Full(frame)) => {
+                let cbg = PyDropGuard::new(self.rt.clone(), cb);
+                let tx_waiter = self.flow_tx_waiter.clone();
+                let rx_closed = self.flow_rx_closed.clone();
+
+                let task = self.rt.spawn(async move {
+                    match tx.send(frame).await {
+                        Ok(()) => {
+                            if close {
+                                _ = tx_waiter.set(());
+                            }
+                        }
+                        Err(err) => {
+                            if !rx_closed.load(atomic::Ordering::Acquire) {
+                                log::info!("ASGI transport error: {err:?}");
+                            }
+                            _ = tx_waiter.set(());
+                        }
+                    }
+                    cbg.run(move |py, cb| {
+                        _ = cb.call0(py);
+                    });
+                });
+                return Some(PyAbortHandle::new(task.abort_handle()));
+            }
+            Err(err) => {
+                if !self.flow_rx_closed.load(atomic::Ordering::Acquire) {
+                    log::info!("ASGI transport error: {err:?}");
+                }
+                _ = self.flow_tx_waiter.set(());
+            }
+        }
+
+        None
     }
 
     pub fn tx(&self) -> Option<oneshot::Sender<HTTPResponse>> {
@@ -193,7 +196,7 @@ impl ASGIHTTPProtocol {
 impl ASGIHTTPProtocol {
     fn receive<'p>(&self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
         if self.flow_rx_closed.load(atomic::Ordering::Acquire) {
-            return done_future_into_py(
+            return crate::py::asyncio::done_future_into_asyncio(
                 py,
                 super::conversion::message_into_py(py, ASGIMessageType::HTTPDisconnect).map(Bound::unbind),
             );
@@ -203,12 +206,12 @@ impl ASGIHTTPProtocol {
             let guard_tx = self.flow_tx_waiter.clone();
             let guard_disconnect = self.disconnect_guard.clone();
             let disconnected = self.flow_rx_closed.clone();
-            return future_into_py_futlike(self.rt.clone(), py, async move {
+            return crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
                 tokio::select! {
                     () = guard_tx.wait() => {},
                     () = guard_disconnect.wait() => disconnected.store(true, atomic::Ordering::Release),
                 }
-                FutureResultToPy::ASGIMessage(ASGIMessageType::HTTPDisconnect)
+                crate::py::asyncio::FutureResultToPy::ASGIMessage(ASGIMessageType::HTTPDisconnect)
             });
         }
 
@@ -217,7 +220,7 @@ impl ASGIHTTPProtocol {
         let guard_disconnect = self.disconnect_guard.clone();
         let exhausted = self.flow_rx_exhausted.clone();
         let disconnected = self.flow_rx_closed.clone();
-        future_into_py_futlike(self.rt.clone(), py, async move {
+        crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
             let mut guard_body = body_ref.lock().await;
             let mut more_body = false;
 
@@ -247,13 +250,93 @@ impl ASGIHTTPProtocol {
             }
 
             match chunk {
-                Some(data) => FutureResultToPy::ASGIMessage(ASGIMessageType::HTTPRequestBody((data, more_body))),
+                Some(data) => crate::py::asyncio::FutureResultToPy::ASGIMessage(ASGIMessageType::HTTPRequestBody((
+                    data, more_body,
+                ))),
                 _ => {
                     _ = guard_tx.set(());
-                    FutureResultToPy::ASGIMessage(ASGIMessageType::HTTPDisconnect)
+                    crate::py::asyncio::FutureResultToPy::ASGIMessage(ASGIMessageType::HTTPDisconnect)
                 }
             }
         })
+    }
+
+    fn _receive_cb(&self, py: Python, cb: Py<PyAny>) -> PyResult<Option<PyAbortHandle>> {
+        if self.flow_rx_closed.load(atomic::Ordering::Acquire) {
+            cb.call1(
+                py,
+                (super::conversion::message_into_py(py, ASGIMessageType::HTTPDisconnect)?,),
+            )?;
+            return Ok(None);
+        }
+
+        let cbg = PyDropGuard::new(self.rt.clone(), cb);
+
+        if self.flow_rx_exhausted.load(atomic::Ordering::Acquire) {
+            let guard_tx = self.flow_tx_waiter.clone();
+            let guard_disconnect = self.disconnect_guard.clone();
+            let disconnected = self.flow_rx_closed.clone();
+            let task = self.rt.spawn(async move {
+                tokio::select! {
+                    () = guard_tx.wait() => {},
+                    () = guard_disconnect.wait() => disconnected.store(true, atomic::Ordering::Release),
+                }
+                cbg.run(move |py, cb| {
+                    _ = cb.call1(
+                        py,
+                        (super::conversion::message_into_py(py, ASGIMessageType::HTTPDisconnect).unwrap(),),
+                    );
+                });
+            });
+            return Ok(Some(PyAbortHandle::new(task.abort_handle())));
+        }
+
+        let body_ref = self.request_body.clone();
+        let guard_tx = self.flow_tx_waiter.clone();
+        let guard_disconnect = self.disconnect_guard.clone();
+        let exhausted = self.flow_rx_exhausted.clone();
+        let disconnected = self.flow_rx_closed.clone();
+        let task = self.rt.spawn(async move {
+            let mut guard_body = body_ref.lock().await;
+            let mut more_body = false;
+
+            let chunk = match guard_body.as_mut() {
+                Some(body) => {
+                    tokio::select! {
+                        biased;
+                        frame = body.next() => match frame {
+                            Some(Ok(buf)) => {
+                                more_body = true;
+                                Some(buf.into_data().unwrap_or_default())
+                            }
+                            Some(Err(_)) => None,
+                            _ => Some(body::Bytes::new()),
+                        },
+                        () = guard_disconnect.wait() => {
+                            disconnected.store(true, atomic::Ordering::Release);
+                            None
+                        }
+                    }
+                }
+                None => None,
+            };
+            if !more_body {
+                exhausted.store(true, atomic::Ordering::Release);
+                _ = guard_body.take();
+            }
+
+            let message = match chunk {
+                Some(data) => ASGIMessageType::HTTPRequestBody((data, more_body)),
+                _ => {
+                    _ = guard_tx.set(());
+                    ASGIMessageType::HTTPDisconnect
+                }
+            };
+            cbg.run(move |py, cb| {
+                _ = cb.call1(py, (super::conversion::message_into_py(py, message).unwrap(),));
+            });
+        });
+        Ok(Some(PyAbortHandle::new(task.abort_handle())))
     }
 
     fn send<'p>(&self, py: Python<'p>, data: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyAny>> {
@@ -277,7 +360,7 @@ impl ASGIHTTPProtocol {
                 {
                     let mut response_intent = self.response_intent.lock().unwrap();
                     *response_intent = Some(intent);
-                    return empty_future_into_py(py);
+                    return crate::py::asyncio::empty_future_into_asyncio(py);
                 }
 
                 self.response_chunked.store(true, atomic::Ordering::Relaxed);
@@ -285,7 +368,7 @@ impl ASGIHTTPProtocol {
                 let (body_tx, body_stream) = ResponseBodyStream::new(self.disconnect_guard.clone());
                 *self.body_tx.lock().unwrap() = Some(body_tx.clone());
                 self.send_response(status, headers, BodyExt::boxed(body_stream));
-                empty_future_into_py(py)
+                crate::py::asyncio::empty_future_into_asyncio(py)
             }
             Ok(ASGIMessageType::HTTPResponseBody((body, more))) => {
                 match (
@@ -303,7 +386,7 @@ impl ASGIHTTPProtocol {
                                     .boxed(),
                             );
                             _ = self.flow_tx_waiter.set(());
-                            empty_future_into_py(py)
+                            crate::py::asyncio::empty_future_into_asyncio(py)
                         }
                         _ => error_flow!("Response already finished"),
                     },
@@ -326,7 +409,7 @@ impl ASGIHTTPProtocol {
                             false => self.send_body(py, tx, body, true),
                             true => {
                                 _ = self.flow_tx_waiter.set(());
-                                empty_future_into_py(py)
+                                crate::py::asyncio::empty_future_into_asyncio(py)
                             }
                         },
                         _ => error_flow!("Transport not initialized or closed"),
@@ -362,12 +445,128 @@ impl ASGIHTTPProtocol {
                         let _ = tx.send(res);
                     });
                     _ = self.flow_tx_waiter.set(());
-                    empty_future_into_py(py)
+                    crate::py::asyncio::empty_future_into_asyncio(py)
                 }
                 _ => error_flow!("Response not started"),
             },
             Err(err) => Err(err.into()),
             _ => error_message!(),
+        }
+    }
+
+    fn _send_cb(&self, py: Python, data: &Bound<PyDict>, cb: Py<PyAny>) -> PyResult<Option<PyAbortHandle>> {
+        match adapt_message_type(py, data) {
+            Ok(ASGIMessageType::HTTPResponseStart(intent)) => {
+                if self
+                    .response_started
+                    .compare_exchange(false, true, atomic::Ordering::Relaxed, atomic::Ordering::Relaxed)
+                    .is_err()
+                {
+                    return error_flow!("Response already started");
+                }
+
+                if !intent
+                    .1
+                    .get("content-type")
+                    .is_some_and(|hv| hv.as_bytes().starts_with(b"text/event-stream"))
+                {
+                    let mut response_intent = self.response_intent.lock().unwrap();
+                    *response_intent = Some(intent);
+                    return Ok(None);
+                }
+
+                self.response_chunked.store(true, atomic::Ordering::Relaxed);
+                let (status, headers) = intent;
+                let (body_tx, body_stream) = ResponseBodyStream::new(self.disconnect_guard.clone());
+                *self.body_tx.lock().unwrap() = Some(body_tx.clone());
+                self.send_response(status, headers, BodyExt::boxed(body_stream));
+                Ok(None)
+            }
+            Ok(ASGIMessageType::HTTPResponseBody((body, more))) => {
+                match (
+                    self.response_started.load(atomic::Ordering::Relaxed),
+                    more,
+                    self.response_chunked.load(atomic::Ordering::Relaxed),
+                ) {
+                    (true, false, false) => match self.response_intent.lock().unwrap().take() {
+                        Some((status, headers)) => {
+                            self.send_response(
+                                status,
+                                headers,
+                                http_body_util::Full::new(body::Bytes::from(body))
+                                    .map_err(std::convert::Into::into)
+                                    .boxed(),
+                            );
+                            _ = self.flow_tx_waiter.set(());
+                            Ok(None)
+                        }
+                        _ => error_flow!("Response already finished"),
+                    },
+                    (true, true, false) => match self.response_intent.lock().unwrap().take() {
+                        Some((status, headers)) => {
+                            self.response_chunked.store(true, atomic::Ordering::Relaxed);
+                            let (body_tx, body_stream) = ResponseBodyStream::new(self.disconnect_guard.clone());
+                            *self.body_tx.lock().unwrap() = Some(body_tx.clone());
+                            self.send_response(status, headers, BodyExt::boxed(body_stream));
+                            Ok(self.send_body_cb(body_tx, body, false, cb))
+                        }
+                        _ => error_flow!("Response already finished"),
+                    },
+                    (true, true, true) => match &*self.body_tx.lock().unwrap() {
+                        Some(tx) => Ok(self.send_body_cb(tx.clone(), body, false, cb)),
+                        _ => error_flow!("Transport not initialized or closed"),
+                    },
+                    (true, false, true) => match self.body_tx.lock().unwrap().take() {
+                        Some(tx) => match body.is_empty() {
+                            false => Ok(self.send_body_cb(tx, body, true, cb)),
+                            true => {
+                                _ = self.flow_tx_waiter.set(());
+                                Ok(None)
+                            }
+                        },
+                        _ => error_flow!("Transport not initialized or closed"),
+                    },
+                    _ => error_flow!("Response not started"),
+                }
+            }
+            Ok(ASGIMessageType::HTTPResponseFile(file_path)) => match (
+                self.response_started.load(atomic::Ordering::Relaxed),
+                self.tx.lock().unwrap().take(),
+            ) {
+                (true, Some(tx)) => {
+                    let (status, headers) = self.response_intent.lock().unwrap().take().unwrap();
+                    self.sent_response_code.store(status, atomic::Ordering::Relaxed);
+                    self.rt.spawn(async move {
+                        let res = match File::open(&file_path).await {
+                            Ok(file) => {
+                                let stream = ReaderStream::with_capacity(file, 131_072);
+                                let stream_body = http_body_util::StreamBody::new(stream.map_ok(body::Frame::data));
+                                let mut res =
+                                    Response::new(BodyExt::map_err(stream_body, std::convert::Into::into).boxed());
+                                *res.status_mut() = StatusCode::from_u16(status).unwrap();
+                                *res.headers_mut() = headers;
+                                res
+                            }
+                            Err(_) => {
+                                log::info!("Cannot open file {file_path}");
+                                response_404()
+                            }
+                        };
+                        let _ = tx.send(res);
+                    });
+                    _ = self.flow_tx_waiter.set(());
+                    Ok(None)
+                }
+                _ => error_flow!("Response not started"),
+            },
+            Err(err) => Err(err.into()),
+            _ => error_message!(),
+        }
+    }
+
+    fn _close(&self) {
+        if let Some(tx) = self.tx() {
+            _ = tx.send(response_500());
         }
     }
 
@@ -464,7 +663,7 @@ impl ASGIWebsocketProtocol {
         let rx = self.ws_rx.clone();
         let tx = self.ws_tx.clone();
 
-        future_into_py_futlike(self.rt.clone(), py, async move {
+        crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
             if let Some(mut upgrade) = upgrade {
                 let mut upgrade_headers = HeaderMap::new();
                 if let Some(v) = subproto {
@@ -482,82 +681,79 @@ impl ASGIWebsocketProtocol {
                     drop(wrx);
                     accepted.store(true, atomic::Ordering::Release);
                     accept_notify.notify_one();
-                    return FutureResultToPy::None;
+                    return crate::py::asyncio::FutureResultToPy::None;
                 }
 
                 // connection was closed before upgrade
                 closed.store(true, atomic::Ordering::Release);
                 accepted.store(true, atomic::Ordering::Release);
                 accept_notify.notify_one();
-                return FutureResultToPy::None;
+                return crate::py::asyncio::FutureResultToPy::None;
             }
-            FutureResultToPy::Err(error_flow!("Connection already upgraded"))
+            crate::py::asyncio::FutureResultToPy::Err(error_flow!("Connection already upgraded"))
         })
     }
 
     #[inline(always)]
     fn start_response<'p>(&self, py: Python<'p>, intent: (u16, HeaderMap)) -> PyResult<Bound<'p, PyAny>> {
         if self.consumed() {
-            return err_future_into_py(py, error_flow!("Connection already upgraded"));
+            return crate::py::asyncio::err_future_into_asyncio(py, error_flow!("Connection already upgraded"));
         }
 
         let mut resp_intent = self.response_intent.lock().unwrap();
         if resp_intent.is_some() {
-            return err_future_into_py(py, error_flow!("Response already started"));
+            return crate::py::asyncio::err_future_into_asyncio(py, error_flow!("Response already started"));
         }
 
         *resp_intent = Some(intent);
-        empty_future_into_py(py)
+        crate::py::asyncio::empty_future_into_asyncio(py)
     }
 
     #[inline(always)]
     fn send_response<'p>(&self, py: Python<'p>, body: Box<[u8]>, more: bool) -> PyResult<Bound<'p, PyAny>> {
         if more {
-            return err_future_into_py(py, error_message!());
+            return crate::py::asyncio::err_future_into_asyncio(py, error_message!());
         }
 
         let intent = self.response_intent.lock().unwrap().take();
         if intent.is_none() {
-            return err_future_into_py(py, error_flow!("Response not initialised"));
+            return crate::py::asyncio::err_future_into_asyncio(py, error_flow!("Response not initialised"));
         }
 
         if let Some(mut upgrade) = self.upgrade.lock().unwrap().take() {
-            return future_into_py_futlike(self.rt.clone(), py, async move {
+            return crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
                 let (status, headers) = intent.unwrap();
-                if (upgrade.send(Some(status), Some(headers), Some(body.into())).await).is_ok() {
-                    return FutureResultToPy::None;
-                }
-                FutureResultToPy::Err(error_flow!("Connection already upgraded"))
+                //: ASGI spec 2.3 => no error
+                _ = upgrade.send(Some(status), Some(headers), Some(body.into())).await;
+                crate::py::asyncio::FutureResultToPy::None
             });
         }
-        err_future_into_py(py, error_flow!("Connection already upgraded"))
+        crate::py::asyncio::err_future_into_asyncio(py, error_flow!("Connection already upgraded"))
     }
 
     #[inline(always)]
     fn send_message<'p>(&self, py: Python<'p>, data: Message) -> PyResult<Bound<'p, PyAny>> {
         if self.closed.load(atomic::Ordering::Acquire) {
             //: ASGI spec 2.3 => no error
-            // return err_future_into_py(py, error_flow!("Transport closed"));
-            return empty_future_into_py(py);
+            return crate::py::asyncio::empty_future_into_asyncio(py);
         }
 
         let transport = self.ws_tx.clone();
         let closed = self.closed.clone();
-        future_into_py_futlike(self.rt.clone(), py, async move {
+        crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
             if let Some(ws) = &mut *(transport.lock().await) {
                 match ws.send(data).await {
-                    Ok(()) => return FutureResultToPy::None,
+                    Ok(()) => return crate::py::asyncio::FutureResultToPy::None,
                     _ => {
                         if closed.load(atomic::Ordering::Acquire) {
                             log::info!("Attempted to write to a closed websocket");
-                            return FutureResultToPy::None;
+                            return crate::py::asyncio::FutureResultToPy::None;
                         }
                     }
                 }
             }
             //: ASGI spec 2.3 => no error
-            // FutureResultToPy::Err(error_flow!("Transport not initialized or closed"))
-            FutureResultToPy::None
+            crate::py::asyncio::FutureResultToPy::None
         })
     }
 
@@ -569,7 +765,7 @@ impl ASGIWebsocketProtocol {
         let ws_tx = self.ws_tx.clone();
         self.closed.store(true, atomic::Ordering::Release);
 
-        future_into_py_futlike(self.rt.clone(), py, async move {
+        crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
             if let Some(tx) = ws_tx.lock().await.take() {
                 _ = abort_ev.set(());
                 WebsocketDetachedTransport::new(true, ws_rx.lock().await.take(), Some(tx), frame)
@@ -578,8 +774,141 @@ impl ASGIWebsocketProtocol {
             } else {
                 init_ev.notify_one();
             }
-            FutureResultToPy::None
+            crate::py::asyncio::FutureResultToPy::None
         })
+    }
+
+    #[inline(always)]
+    fn accept_cb(&self, subproto: Option<String>, cb: Py<PyAny>) -> PyResult<Option<PyAbortHandle>> {
+        let upgrade = self.upgrade.lock().unwrap().take();
+        let websocket = self.websocket.lock().unwrap().take();
+        let Some(mut upgrade) = upgrade else {
+            return error_flow!("Connection already upgraded");
+        };
+        let cbg = PyDropGuard::new(self.rt.clone(), cb);
+        let accepted = self.init_tx.clone();
+        let accept_notify = self.init_event.clone();
+        let closed = self.closed.clone();
+        let rx = self.ws_rx.clone();
+        let tx = self.ws_tx.clone();
+
+        let task = self.rt.spawn(async move {
+            let mut upgrade_headers = HeaderMap::new();
+            if let Some(v) = subproto {
+                upgrade_headers.append(WS_SUBPROTO_HNAME, HeaderValue::from_str(&v).unwrap());
+            }
+            if (upgrade.send(None, Some(upgrade_headers), None).await).is_ok()
+                && let Some(websocket) = websocket
+                && let Ok(stream) = websocket.await
+            {
+                let mut wtx = tx.lock().await;
+                let mut wrx = rx.lock().await;
+                let (tx, rx) = stream.split();
+                *wtx = Some(tx);
+                *wrx = Some(rx);
+                drop(wrx);
+                accepted.store(true, atomic::Ordering::Release);
+                accept_notify.notify_one();
+            } else {
+                // connection was closed before upgrade
+                closed.store(true, atomic::Ordering::Release);
+                accepted.store(true, atomic::Ordering::Release);
+                accept_notify.notify_one();
+            }
+            cbg.run(move |py, cb| {
+                _ = cb.call0(py);
+            });
+        });
+        Ok(Some(PyAbortHandle::new(task.abort_handle())))
+    }
+
+    #[inline(always)]
+    fn start_response_cb(&self, intent: (u16, HeaderMap)) -> PyResult<()> {
+        if self.consumed() {
+            return error_flow!("Connection already upgraded");
+        }
+
+        let mut resp_intent = self.response_intent.lock().unwrap();
+        if resp_intent.is_some() {
+            return error_flow!("Response already started");
+        }
+
+        *resp_intent = Some(intent);
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn send_response_cb(&self, body: Box<[u8]>, more: bool, cb: Py<PyAny>) -> PyResult<Option<PyAbortHandle>> {
+        if more {
+            return error_message!();
+        }
+
+        let Some((status, headers)) = self.response_intent.lock().unwrap().take() else {
+            return error_flow!("Response not initialised");
+        };
+
+        let Some(mut upgrade) = self.upgrade.lock().unwrap().take() else {
+            return error_flow!("Connection already upgraded");
+        };
+        let cbg = PyDropGuard::new(self.rt.clone(), cb);
+        let task = self.rt.spawn(async move {
+            //: ASGI spec 2.3 => no error
+            _ = upgrade.send(Some(status), Some(headers), Some(body.into())).await;
+            cbg.run(move |py, cb| {
+                _ = cb.call0(py);
+            });
+        });
+        Ok(Some(PyAbortHandle::new(task.abort_handle())))
+    }
+
+    #[inline(always)]
+    fn send_message_cb(&self, data: Message, cb: Py<PyAny>) -> Option<PyAbortHandle> {
+        if self.closed.load(atomic::Ordering::Acquire) {
+            //: ASGI spec 2.3 => no error
+            return None;
+        }
+
+        let cbg = PyDropGuard::new(self.rt.clone(), cb);
+        let transport = self.ws_tx.clone();
+        let closed = self.closed.clone();
+        let task = self.rt.spawn(async move {
+            if let Some(ws) = &mut *(transport.lock().await)
+                && ws.send(data).await.is_err()
+                && closed.load(atomic::Ordering::Acquire)
+            {
+                log::info!("Attempted to write to a closed websocket");
+            }
+            //: ASGI spec 2.3 => no error
+            cbg.run(move |py, cb| {
+                _ = cb.call0(py);
+            });
+        });
+        Some(PyAbortHandle::new(task.abort_handle()))
+    }
+
+    #[inline(always)]
+    fn close_cb(&self, frame: Option<wsframe::CloseFrame>, cb: Py<PyAny>) -> PyAbortHandle {
+        let cbg = PyDropGuard::new(self.rt.clone(), cb);
+        let init_ev = self.init_event.clone();
+        let abort_ev = self.abort_guard.clone();
+        let ws_rx = self.ws_rx.clone();
+        let ws_tx = self.ws_tx.clone();
+        self.closed.store(true, atomic::Ordering::Release);
+
+        let task = self.rt.spawn(async move {
+            if let Some(tx) = ws_tx.lock().await.take() {
+                _ = abort_ev.set(());
+                WebsocketDetachedTransport::new(true, ws_rx.lock().await.take(), Some(tx), frame)
+                    .close()
+                    .await;
+            } else {
+                init_ev.notify_one();
+            }
+            cbg.run(move |py, cb| {
+                _ = cb.call0(py);
+            });
+        });
+        PyAbortHandle::new(task.abort_handle())
     }
 
     fn consumed(&self) -> bool {
@@ -613,12 +942,12 @@ impl ASGIWebsocketProtocol {
         {
             // unless the connection was closed
             if self.closed.load(atomic::Ordering::Acquire) {
-                return done_future_into_py(
+                return crate::py::asyncio::done_future_into_asyncio(
                     py,
                     super::conversion::message_into_py(py, ASGIMessageType::WSClose(None)).map(Bound::unbind),
                 );
             }
-            return done_future_into_py(
+            return crate::py::asyncio::done_future_into_asyncio(
                 py,
                 super::conversion::message_into_py(py, ASGIMessageType::WSConnect).map(Bound::unbind),
             );
@@ -631,7 +960,7 @@ impl ASGIWebsocketProtocol {
         let guard_abort = self.abort_guard.clone();
         let guard_disconnect = self.disconnect_guard.clone();
 
-        future_into_py_futlike(self.rt.clone(), py, async move {
+        crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
             if !accepted.load(atomic::Ordering::Acquire) {
                 // need to wait for the protocol to send the accept message and init transport
                 accepted_ev.notified().await;
@@ -648,24 +977,96 @@ impl ASGIWebsocketProtocol {
                         Ok(Message::Ping(_) | Message::Pong(_)) => {}
                         Ok(message @ Message::Close(_)) => {
                             closed.store(true, atomic::Ordering::Release);
-                            return FutureResultToPy::ASGIWSMessage(message);
+                            return crate::py::asyncio::FutureResultToPy::ASGIWSMessage(message);
                         }
-                        Ok(message) => return FutureResultToPy::ASGIWSMessage(message),
+                        Ok(message) => return crate::py::asyncio::FutureResultToPy::ASGIWSMessage(message),
                         _ => {
                             // treat any recv error as a disconnection
                             closed.store(true, atomic::Ordering::Release);
-                            return FutureResultToPy::ASGIWSMessage(Message::Close(None));
+                            return crate::py::asyncio::FutureResultToPy::ASGIWSMessage(Message::Close(None));
                         }
                     }
                 }
             }
 
             if closed.load(atomic::Ordering::Acquire) {
-                return FutureResultToPy::ASGIWSMessage(Message::Close(None));
+                return crate::py::asyncio::FutureResultToPy::ASGIWSMessage(Message::Close(None));
             }
 
-            FutureResultToPy::Err(error_flow!("Transport not initialized or closed"))
+            crate::py::asyncio::FutureResultToPy::Err(error_flow!("Transport not initialized or closed"))
         })
+    }
+
+    fn _receive_cb(&self, py: Python, cb: Py<PyAny>) -> PyResult<Option<PyAbortHandle>> {
+        // if it's the first `receive` call, return the connect message
+        if self
+            .init_rx
+            .compare_exchange(false, true, atomic::Ordering::Relaxed, atomic::Ordering::Relaxed)
+            .is_ok()
+        {
+            // unless the connection was closed
+            let message = if self.closed.load(atomic::Ordering::Acquire) {
+                ASGIMessageType::WSClose(None)
+            } else {
+                ASGIMessageType::WSConnect
+            };
+            cb.call1(py, (super::conversion::message_into_py(py, message)?,))?;
+            return Ok(None);
+        }
+
+        let cbg = PyDropGuard::new(self.rt.clone(), cb);
+        let accepted = self.init_tx.clone();
+        let accepted_ev = self.init_event.clone();
+        let closed = self.closed.clone();
+        let transport = self.ws_rx.clone();
+        let guard_abort = self.abort_guard.clone();
+        let guard_disconnect = self.disconnect_guard.clone();
+
+        let task = self.rt.spawn(async move {
+            if !accepted.load(atomic::Ordering::Acquire) {
+                // need to wait for the protocol to send the accept message and init transport
+                accepted_ev.notified().await;
+            }
+
+            if let Some(ws) = &mut *(transport.lock().await) {
+                while let Some(recv) = tokio::select! {
+                    biased;
+                    recv = ws.next() => recv,
+                    () = guard_disconnect.notified() => Some(Err(tokio_tungstenite::tungstenite::Error::ConnectionClosed)),
+                    () = guard_abort.wait() => Some(Err(tokio_tungstenite::tungstenite::Error::ConnectionClosed)),
+                } {
+                    match recv {
+                        Ok(Message::Ping(_) | Message::Pong(_)) => {}
+                        Ok(message @ Message::Close(_)) => {
+                            closed.store(true, atomic::Ordering::Release);
+                            cbg.run(move |py, cb| {
+                                _ = cb.call1(py, (super::conversion::ws_message_into_py(py, message).unwrap(),));
+                            });
+                            return;
+                        }
+                        Ok(message) => {
+                            cbg.run(move |py, cb| {
+                                _ = cb.call1(py, (super::conversion::ws_message_into_py(py, message).unwrap(),));
+                            });
+                            return;
+                        }
+                        _ => {
+                            // treat any recv error as a disconnection
+                            closed.store(true, atomic::Ordering::Release);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            cbg.run(move |py, cb| {
+                _ = cb.call1(
+                    py,
+                    (super::conversion::ws_message_into_py(py, Message::Close(None)).unwrap(),),
+                );
+            });
+        });
+        Ok(Some(PyAbortHandle::new(task.abort_handle())))
     }
 
     fn send<'p>(&self, py: Python<'p>, data: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyAny>> {
@@ -675,7 +1076,24 @@ impl ASGIWebsocketProtocol {
             Ok(ASGIMessageType::WSMessage(message)) => self.send_message(py, message),
             Ok(ASGIMessageType::HTTPResponseStart(intent)) => self.start_response(py, intent),
             Ok(ASGIMessageType::HTTPResponseBody((body, more))) => self.send_response(py, body, more),
-            _ => err_future_into_py(py, error_message!()),
+            _ => crate::py::asyncio::err_future_into_asyncio(py, error_message!()),
+        }
+    }
+
+    fn _send_cb(&self, py: Python, data: &Bound<PyDict>, cb: Py<PyAny>) -> PyResult<Option<PyAbortHandle>> {
+        match adapt_message_type(py, data) {
+            Ok(ASGIMessageType::WSAccept(subproto)) => self.accept_cb(subproto, cb),
+            Ok(ASGIMessageType::WSClose(frame)) => Ok(Some(self.close_cb(frame, cb))),
+            Ok(ASGIMessageType::WSMessage(message)) => Ok(self.send_message_cb(message, cb)),
+            Ok(ASGIMessageType::HTTPResponseStart(intent)) => self.start_response_cb(intent).map(|()| None),
+            Ok(ASGIMessageType::HTTPResponseBody((body, more))) => self.send_response_cb(body, more, cb),
+            _ => error_message!(),
+        }
+    }
+
+    fn _close(&self) {
+        if let (Some(tx), res) = self.tx() {
+            _ = tx.send(res);
         }
     }
 }

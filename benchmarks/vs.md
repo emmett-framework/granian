@@ -4,10 +4,10 @@
 
 ## VS 3rd party comparison
 
-Run at: Wed 05 Aug 2026, 16:51    
-Environment: AMD Ryzen 7 5700X @ Gentoo Linux 6.18.41 (CPUs: 16)    
-Python version: 3.13    
-Granian version: 2.8.1
+Run at: Wed 16 Dec 2026, 17:31    
+Environment: AMD Ryzen 7 5700X @ Gentoo Linux 6.18.65 (CPUs: 16)    
+Python version: 3.14    
+Granian version: 3.0.0
 
 ### Methodology
 
@@ -15,8 +15,8 @@ Unless otherwise specified in the specific benchmark section, Granian is run:
 
 - Using default configuration, thus:
   - 1 worker
-  - 1 runtime thread
-- With `--runtime-mode` set to `st` on ASGI and `mt` otherwise
+  - `auto` runtime mode
+- With `--runtime-threads 2`
 - With `--http 1` flag
 - With `--no-ws` flag
 
@@ -32,46 +32,52 @@ The *echo* benchmark consists of an HTTP POST request with a 10KB plain-text bod
 
 ### ASGI
 
-| Server | Total requests | RPS | avg latency | max latency |
+| Server | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| Granian Asgi get 10KB (c128) | 1255606 | 125539 | 1.016ms | 59.463ms |
-| Granian Asgi echo 10KB (iter) (c128) | 631911 | 63181 | 2.02ms | 42.666ms |
-| Gunicorn Asgi get 10KB (c128) | 345317 | 34532 | 3.693ms | 190.026ms |
-| Gunicorn Asgi echo 10KB (iter) (c128) | 352746 | 35275 | 3.618ms | 166.031ms |
-| Uvicorn H11 get 10KB (c128) | 144928 | 14501 | 8.791ms | 372.552ms |
-| Uvicorn H11 echo 10KB (iter) (c128) | 124879 | 12497 | 10.218ms | 454.955ms |
-| Uvicorn Httptools get 10KB (c128) | 510514 | 51051 | 2.499ms | 123.612ms |
-| Uvicorn Httptools echo 10KB (iter) (c128) | 506707 | 50665 | 2.519ms | 118.067ms |
-| Hypercorn get 10KB (c128) | 93081 | 9318 | 13.718ms | 213.88ms |
-| Hypercorn echo 10KB (iter) (c128) | 82045 | 8215 | 15.56ms | 197.992ms |
+| Granian Asgi get 10KB (c128) | 1517191 | 151666 | 0.843ms | 1.216ms |
+| Granian Asgi echo 10KB (iter) (c128) | 758164 | 75799 | 1.687ms | 2.378ms |
+| Gunicorn Asgi get 10KB (c128) | 342525 | 34253 | 3.735ms | 5.526ms |
+| Gunicorn Asgi echo 10KB (iter) (c128) | 297525 | 29755 | 4.3ms | 6.352ms |
+| Uvicorn H11 get 10KB (c128) | 115487 | 11558 | 11.078ms | 11.26ms |
+| Uvicorn H11 echo 10KB (iter) (c128) | 97089 | 9718 | 13.175ms | 15.897ms |
+| Uvicorn Httptools get 10KB (c128) | 483511 | 48345 | 2.646ms | 3.288ms |
+| Uvicorn Httptools echo 10KB (iter) (c128) | 353279 | 35330 | 3.621ms | 4.182ms |
+| Uvicorn Zttp get 10KB (c128) | 399153 | 39914 | 3.205ms | 3.268ms |
+| Uvicorn Zttp echo 10KB (iter) (c128) | 310785 | 31081 | 4.117ms | 4.419ms |
+| Hypercorn get 10KB (c128) | 77875 | 7798 | 16.42ms | 17.837ms |
+| Hypercorn echo 10KB (iter) (c128) | 69684 | 6979 | 18.35ms | 18.706ms |
 
 
 ### WSGI
 
 Granian is run with `--blocking-threads 1`.
 
-| Server | Total requests | RPS | avg latency | max latency |
+| Server | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| Granian Wsgi get 10KB (c64) | 1258541 | 125824 | 0.507ms | 25.507ms |
-| Granian Wsgi echo 10KB (iter) (c64) | 1081157 | 108084 | 0.589ms | 34.131ms |
-| Gunicorn Gthread get 10KB (c64) | 91704 | 9175 | 6.963ms | 39.026ms |
-| Gunicorn Gthread echo 10KB (iter) (c64) | 67395 | 6744 | 9.479ms | 27.452ms |
-| Gunicorn Gevent get 10KB (c64) | 117588 | 11762 | 5.427ms | 352.505ms |
-| Gunicorn Gevent echo 10KB (iter) (c64) | 82634 | 8268 | 7.203ms | 1190.073ms |
-| Uwsgi get 10KB (c64) | 122002 | 12204 | 5.233ms | 36.54ms |
-| Uwsgi echo 10KB (iter) (c64) | 93322 | 9336 | 6.842ms | 37.711ms |
+| Granian Wsgi get 10KB (c64) | 2371735 | 237032 | 0.269ms | 0.474ms |
+| Granian Wsgi echo 10KB (iter) (c64) | 1649339 | 164883 | 0.387ms | 0.732ms |
+| Gunicorn Gthread get 10KB (c64) | 86350 | 8639 | 7.407ms | 8.849ms |
+| Gunicorn Gthread echo 10KB (iter) (c64) | 68113 | 6816 | 9.391ms | 11.588ms |
+| Gunicorn Gevent get 10KB (c64) | 112070 | 11210 | 5.589ms | 290.295ms |
+| Gunicorn Gevent echo 10KB (iter) (c64) | 84733 | 8478 | 6.22ms | 0.154ms |
+| Uwsgi get 10KB (c64) | 122527 | 12256 | 5.22ms | 6.292ms |
+| Uwsgi echo 10KB (iter) (c64) | 96214 | 9626 | 6.648ms | 7.742ms |
 
 
 ### HTTP/2
 
-Granian is run with `--http 2` and `--runtime-threads 2`.
+Granian is run with `--http 2`.
 
-| Server | Total requests | RPS | avg latency | max latency |
+| Server | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| Granian Asgi get 10KB (c128) | 1297565 | 129750 | 3.924ms | 11.067ms |
-| Granian Asgi echo 10KB (iter) (c128) | 622840 | 62312 | 8.176ms | 16.301ms |
-| Hypercorn get 10KB (c128) | 72800 | 7327 | 69.807ms | 1387.409ms |
-| Hypercorn echo 10KB (iter) (c128) | 57840 | 5833 | 87.699ms | 1006.597ms |
+| Granian Asgi get 10KB (c128) | 1447642 | 144717 | 3.535ms | 5.052ms |
+| Granian Asgi echo 10KB (iter) (c128) | 715405 | 71546 | 7.152ms | 10.215ms |
+| Gunicorn Asgi get 10KB (c128) | 67672 | 6816 | 74.543ms | 83.0ms |
+| Gunicorn Asgi echo 10KB (iter) (c128) | 48403 | 4889 | 104.915ms | 114.674ms |
+| Uvicorn Zttp get 10KB (c128) | 289092 | 28951 | 17.69ms | 22.714ms |
+| Uvicorn Zttp echo 10KB (iter) (c128) | 228045 | 22844 | 22.428ms | 27.787ms |
+| Hypercorn get 10KB (c128) | 59530 | 6002 | 85.558ms | 105.827ms |
+| Hypercorn echo 10KB (iter) (c128) | 45884 | 4638 | 110.951ms | 125.269ms |
 
 
 ### ASGI file responses
@@ -80,60 +86,60 @@ The benchmark performs an HTTP GET request returning a ~50KB JPEG image. While o
 
 Granian is run with `--runtime-blocking-threads 1`.
 
-| Server | Total requests | RPS | avg latency | max latency |
+| Server | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| Granian (pathsend) (c128) | 480486 | 48049 | 2.656ms | 46.809ms |
-| Gunicorn Asgi (c128) | 162316 | 16238 | 7.852ms | 423.203ms |
-| Uvicorn H11 (c128) | 96789 | 9689 | 13.176ms | 786.087ms |
-| Uvicorn Httptools (c128) | 299968 | 30004 | 4.255ms | 208.454ms |
-| Hypercorn (c128) | 78214 | 7832 | 16.322ms | 256.01ms |
+| Granian (pathsend) (c128) | 939990 | 93981 | 1.36ms | 1.865ms |
+| Gunicorn Asgi (c128) | 193259 | 19334 | 6.619ms | 9.795ms |
+| Uvicorn H11 (c128) | 101769 | 10187 | 12.566ms | 12.745ms |
+| Uvicorn Httptools (c128) | 247359 | 24744 | 5.172ms | 5.391ms |
+| Hypercorn (c128) | 70652 | 7076 | 18.102ms | 20.39ms |
 
 
 ### Long I/O
 
 Plain text response comparison simulating *long* I/O waits (10ms and 100ms).
 
-| Server | Total requests | RPS | avg latency | max latency |
+| Server | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| Granian Rsgi 10ms (c512) | 462588 | 46284 | 10.988ms | 119.662ms |
-| Granian Rsgi 100ms (c512) | 49670 | 5015 | 101.566ms | 204.571ms |
-| Granian Asgi 10ms (c512) | 458393 | 45859 | 11.079ms | 131.807ms |
-| Granian Asgi 100ms (c512) | 50176 | 5067 | 101.223ms | 193.416ms |
-| Granian Wsgi 10ms (c512) | 431948 | 43224 | 11.746ms | 139.536ms |
-| Granian Wsgi 100ms (c512) | 50176 | 5066 | 100.978ms | 203.544ms |
-| Gunicorn Asgi 10ms (c512) | 382431 | 38275 | 13.301ms | 1281.082ms |
-| Gunicorn Asgi 100ms (c512) | 48493 | 4898 | 104.476ms | 1327.489ms |
-| Uvicorn Httptools 10ms (c512) | 438800 | 43903 | 11.606ms | 117.455ms |
-| Uvicorn Httptools 100ms (c512) | 50049 | 5053 | 101.145ms | 219.915ms |
-| Hypercorn 10ms (c512) | 88068 | 8854 | 57.654ms | 1786.093ms |
-| Hypercorn 100ms (c512) | 49295 | 4977 | 102.583ms | 248.031ms |
-| Gunicorn Gevent 10ms (c512) | 109564 | 11002 | 46.286ms | 177.549ms |
-| Gunicorn Gevent 100ms (c512) | 49783 | 5027 | 101.48ms | 243.75ms |
-| Uwsgi 10ms (c512) | 978 | 413 | 994.956ms | 2291.321ms |
-| Uwsgi 100ms (c512) | 5 | 54 | 9786.627ms | 9986.837ms |
+| Granian Rsgi 10ms (c512) | 462109 | 46240 | 11.073ms | 13.225ms |
+| Granian Rsgi 100ms (c512) | 50184 | 5067 | 101.07ms | 103.384ms |
+| Granian Asgi 10ms (c512) | 460162 | 46040 | 11.115ms | 13.414ms |
+| Granian Asgi 100ms (c512) | 50176 | 5067 | 101.647ms | 105.817ms |
+| Granian Wsgi 10ms (c512) | 429419 | 42970 | 11.912ms | 16.214ms |
+| Granian Wsgi 100ms (c512) | 50688 | 5118 | 100.664ms | 104.305ms |
+| Gunicorn Asgi 10ms (c512) | 329656 | 32995 | 15.519ms | 21.72ms |
+| Gunicorn Asgi 100ms (c512) | 46421 | 4691 | 109.692ms | 110.339ms |
+| Uvicorn Httptools 10ms (c512) | 440274 | 44053 | 11.62ms | 12.49ms |
+| Uvicorn Httptools 100ms (c512) | 50302 | 5079 | 101.049ms | 104.205ms |
+| Hypercorn 10ms (c512) | 77088 | 7756 | 66.218ms | 78.883ms |
+| Hypercorn 100ms (c512) | 49558 | 5005 | 102.783ms | 108.623ms |
+| Gunicorn Gevent 10ms (c512) | 100732 | 10120 | 50.69ms | 95.324ms |
+| Gunicorn Gevent 100ms (c512) | 50294 | 5078 | 101.177ms | 108.447ms |
+| Uwsgi 10ms (c512) | 987 | 446 | 987.651ms | 1048.468ms |
+| Uwsgi 100ms (c512) | 7 | 54 | 9611.821ms | 9912.128ms |
 
 
 ### Websockets
 
-Websocket broadcasting comparison with concurrent clients sending a predefined amount of messages and receiving those messages from all the connected clients. The benchmark takes the time required for the test to run and compute the relevant throughput (in messages per second).
+Websocket broadcasting comparison with concurrent clients sending a predefined amount of messages and receiving those messages from all the connected clients. The benchmark takes the time required for the test to run and compute the relevant throughput (in messages per second). Messages are ~1KB JSON text frames, sent without compression.
 
-Granian is run with `--ws` and `--runtime-threads 2`.
+Granian is run with `--ws`.
 
-| Clients | Server | Send throughput | Receive throughput | Combined throughput |
-| --- | --- | --- | --- | --- |
-| 8 | Granian Rsgi | 1246391 | 280087 | 315098 |
-| 8 | Granian Asgi | 947581 | 268663 | 302245 |
-| 8 | Gunicorn Asgi | 951967 | 240771 | 270868 |
-| 8 | Uvicorn H11 | 773447 | 144061 | 162069 |
-| 8 | Hypercorn | 734416 | 81112 | 91250 |
-| 16 | Granian Rsgi | 2233185 | 336808 | 357859 |
-| 16 | Granian Asgi | 2340178 | 339787 | 361024 |
-| 16 | Gunicorn Asgi | 1921876 | 324652 | 344943 |
-| 16 | Uvicorn H11 | 1546168 | 165756 | 176116 |
-| 16 | Hypercorn | 1433243 | 102500 | 108906 |
-| 32 | Granian Rsgi | 3652066 | 330844 | 341182 |
-| 32 | Granian Asgi | 3548805 | 327981 | 338230 |
-| 32 | Gunicorn Asgi | 3802710 | 366978 | 378446 |
-| 32 | Uvicorn H11 | 3163470 | 183706 | 189447 |
-| 32 | Hypercorn | N/A | N/A | N/A |
+| Clients | Server | Receive throughput | Combined throughput |
+| --- | --- | --- | --- |
+| 16 | Granian Rsgi | 247592 | 263066 |
+| 16 | Granian Asgi | 241138 | 256209 |
+| 16 | Gunicorn Asgi | 92382 | 98155 |
+| 16 | Uvicorn H11 | 131191 | 139390 |
+| 16 | Hypercorn | 69628 | 73980 |
+| 32 | Granian Rsgi | 219140 | 225988 |
+| 32 | Granian Asgi | 245464 | 253135 |
+| 32 | Gunicorn Asgi | 116224 | 119855 |
+| 32 | Uvicorn H11 | 138433 | 142759 |
+| 32 | Hypercorn | 83808 | 86427 |
+| 64 | Granian Rsgi | 250916 | 254836 |
+| 64 | Granian Asgi | 245238 | 249070 |
+| 64 | Gunicorn Asgi | 130449 | 132487 |
+| 64 | Uvicorn H11 | 138190 | 140350 |
+| 64 | Hypercorn | 91795 | 93229 |
 

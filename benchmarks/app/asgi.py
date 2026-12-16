@@ -22,6 +22,7 @@ BODY_BYTES = {
     10_000: b'x' * 1024 * 10,
     100_000: b'x' * 1024 * 100,
 }
+STREAM_CHUNKS = [b'x' * 1024 * 4] * 8
 
 MEDIA_PATH = pathlib.Path(__file__).parent / 'assets' / 'media.jpg'
 
@@ -49,6 +50,13 @@ async def echo_iter(scope, receive, send):
         msg = await receive()
         more_body = msg.get('more_body', False)
         await send({'type': 'http.response.body', 'body': msg.get('body', b''), 'more_body': more_body})
+
+
+async def stream(scope, receive, send):
+    await send(PLAINTEXT_RESPONSE)
+    for chunk in STREAM_CHUNKS:
+        await send({'type': 'http.response.body', 'body': chunk, 'more_body': True})
+    await send({'type': 'http.response.body', 'body': b'', 'more_body': False})
 
 
 async def file_body(scope, receive, send):
@@ -87,6 +95,7 @@ routes = {
     '/b100k': b_builder(100_000),
     '/echo': echo,
     '/echoi': echo_iter,
+    '/stream': stream,
     '/fb': file_body,
     '/fp': file_pathsend,
     '/io10': io_builder(10),
@@ -102,13 +111,3 @@ def app(scope, receive, send):
 async def async_app(scope, receive, send):
     handler = routes.get(scope['path'], handle_404)
     return await handler(scope, receive, send)
-
-
-def granian(wrk, thr):
-    from granian import Granian
-
-    Granian('asgi:app', workers=int(wrk), threads=int(thr), interface='asgi').serve()
-
-
-if __name__ == '__main__':
-    granian(sys.argv[1], sys.argv[2])

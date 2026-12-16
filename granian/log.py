@@ -3,12 +3,11 @@ import datetime
 import logging
 import logging.config
 import re
-import time
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class LogLevels(str, Enum):
+class LogLevels(StrEnum):
     critical = 'critical'
     error = 'error'
     warning = 'warning'
@@ -92,8 +91,7 @@ def log_request_builder(fmt):
     local_now = now.astimezone()
     local_tz = local_now.tzinfo
 
-    def _build_log_dict(rtime, mtime, req, res_code):
-        dt = time.perf_counter() - mtime
+    def _build_log_dict(rtime, dt, req, res_code):
         rdt = datetime.datetime.fromtimestamp(rtime, tz=local_tz)
         return {
             'addr': req['addr_remote'],
@@ -107,16 +105,16 @@ def log_request_builder(fmt):
             'protocol': req['protocol'],
         }
 
-    def _build_log_dict_with_headers(rtime, mtime, req, res_code):
-        rv = _build_log_dict(rtime, mtime, req, res_code)
+    def _build_log_dict_with_headers(rtime, dt, req, res_code):
+        rv = _build_log_dict(rtime, dt, req, res_code)
         for idx, hkey in enumerate(headers):
             rv[f'_h{idx}'] = req['headers'](hkey) or '-'
         return rv
 
     build_log_dict = _build_log_dict_with_headers if parse_headers else _build_log_dict
 
-    def log_request(rtime, mtime, req, res_code):
-        access_logger.info(fmt, build_log_dict(rtime, mtime, req, res_code))
+    def log_request(rtime, dt, req, res_code):
+        access_logger.info(fmt, build_log_dict(rtime, dt, req, res_code))
 
     log_request.parse_headers = parse_headers
     return log_request
