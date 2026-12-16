@@ -13,26 +13,26 @@ from contextlib import contextmanager
 CPU = multiprocessing.cpu_count()
 WRK_CONCURRENCIES = [64, 128, 256, 512]
 WRK_THREADS = 4
-WS_CONCURRENCIES = [(8, 20_000), (16, 10_000), (32, 5000), (64, 2500)]
+WS_CONCURRENCIES = [(16, 8192), (32, 2048), (64, 512)]
 
 APPS = {
     'asgi': (
         'granian --interface asgi --log-level warning --backlog 2048 '
-        '{wsmode}--http {http} --loop {loop} '
+        '{wsmode}--http {http} --loop {loop}{pyrt} '
         '--workers {procs} --runtime-threads {threads}{bthreads} '
-        '--runtime-mode {thmode} {app}.asgi:app'
+        '--runtime-mode {thmode} {app}.{module}:app'
     ),
     'rsgi': (
         'granian --interface rsgi --log-level warning --backlog 2048 '
-        '{wsmode}--http {http} --loop {loop} '
+        '{wsmode}--http {http} --loop {loop}{pyrt} '
         '--workers {procs} --runtime-threads {threads}{bthreads} '
-        '--runtime-mode {thmode} {app}.rsgi_asyncio:app'
+        '--runtime-mode {thmode} {app}.{module}:app'
     ),
     'wsgi': (
         'granian --interface wsgi --log-level warning --backlog 2048 '
-        '{wsmode}--http {http} '
+        '{wsmode}--http {http}{pyrt} '
         '--workers {procs} --runtime-threads {threads}{bthreads} '
-        '--runtime-mode {thmode} app.wsgi:app'
+        '--runtime-mode {thmode} {app}.{module}:app'
     ),
     'uvicorn_h11': (
         'uvicorn --interface asgi3 --no-access-log --log-level warning --http h11 --workers {procs} {app}.asgi:app'
@@ -42,11 +42,14 @@ APPS = {
         '--no-access-log --log-level warning '
         '--http httptools --workers {procs} {app}.asgi:app'
     ),
+    'uvicorn_zttp': (
+        'uvicorn --interface asgi3 --no-access-log --log-level warning --http zttp{h2} --workers {procs} {app}.asgi:app'
+    ),
     'hypercorn': (
         'hypercorn -b localhost:8000 -k uvloop --log-level warning --backlog 2048 '
         '--workers {procs} asgi:{app}.asgi:async_app'
     ),
-    'gunicorn_asgi': 'gunicorn --workers {procs} --http-protocols h{http} -k asgi {app}.asgi:app',
+    'gunicorn_asgi': 'gunicorn --workers {procs} --http-protocols h{http}{h2} -k asgi {app}.asgi:app',
     'gunicorn_gthread': 'gunicorn --workers {procs} --http-protocols h{http} -k gthread app.wsgi:app',
     'gunicorn_gevent': 'gunicorn --workers {procs} --http-protocols h{http} -k gevent app.wsgi:app',
     'uwsgi': (
@@ -54,6 +57,11 @@ APPS = {
         '--disable-logging --die-on-term --single-interpreter --lazy-apps '
         '--wsgi-file app/wsgi.py --callable app'
     ),
+}
+MODULES = {'asgi': 'asgi', 'rsgi': 'rsgi_asyncio', 'wsgi': 'wsgi'}
+H2_FLAGS = {
+    'gunicorn_asgi': ' --http2-cleartext prior-knowledge',
+    'uvicorn_zttp': ' --http2',
 }
 
 
@@ -64,16 +72,22 @@ def app(
     threads=None,
     bthreads=None,
     thmode=None,
+    pyrt=None,
+    pyrt_threads=None,
+    module=None,
     loop='uvloop',
     http='1',
     ws=False,
     app_path='app',
 ):
     procs = procs or 1
-    threads = threads or 1
+    threads = threads or 2
     bthreads_flag = 'blocking-threads' if name == 'wsgi' else 'runtime-blocking-threads'
     bthreads = f' --{bthreads_flag} {bthreads}' if bthreads else ''
     thmode = thmode or 'auto'
+    pyrt = f' --py-runtime {pyrt}' if pyrt else ''
+    if pyrt_threads:
+        pyrt = f'{pyrt} --py-runtime-threads {pyrt_threads}'
     wsmode = '--no-ws ' if not ws else ''
     exc_prefix = os.environ.get('BENCHMARK_EXC_PREFIX')
     proc_cmd = APPS[name].format(
@@ -82,8 +96,11 @@ def app(
         threads=threads,
         bthreads=bthreads,
         thmode=thmode,
+        pyrt=pyrt,
+        module=module or MODULES.get(name),
         loop=loop,
         http=http,
+        h2=H2_FLAGS.get(name, '') if http == '2' else '',
         wsmode=wsmode,
     )
     if exc_prefix:
@@ -232,6 +249,29 @@ def concurrency_threads():
     return results
 
 
+def concurrency_tonio():
+    results = {}
+    runs = [(1, 2), (1, 4), (2, 2), (2, 4), (2, 6), (4, 4), (4, 6)]
+    for interface, module in [('asgi', 'asgi_tonio'), ('rsgi', 'rsgi_tonio')]:
+        results[interface] = {}
+        for nth, npyth in runs:
+            with app(
+                interface,
+                threads=nth,
+                thmode='mt',
+                bthreads=1,
+                pyrt='tonio-colored',
+                pyrt_threads=npyth,
+                module=module,
+            ):
+                results[interface][f'T{nth} P{npyth}'] = {
+                    't': nth,
+                    'pt': npyth,
+                    'res': benchmark('b1k', concurrencies=[256]),
+                }
+    return results
+
+
 def rsgi_body_type():
     results = {}
     benches = {'bytes 10B': 'b10', 'str 10B': 's10', 'bytes 100KB': 'b100k', 'str 100KB': 's100k'}
@@ -266,7 +306,7 @@ def http2():
             route, opts = bench_data
             opts['concurrencies'] = [128]
             h = '2' if http2 else '1'
-            with app('rsgi', http=h, threads=2):
+            with app('rsgi', http=h):
                 results[f'HTTP/{h} {key}'] = benchmark(route, h2=http2, **opts)
     return results
 
@@ -284,22 +324,74 @@ def files():
 def loops():
     results = {'asgi': {}, 'rsgi': {}}
     for interface in ['asgi', 'rsgi']:
-        with app(interface, loop='asyncio'):
-            results[interface]['asyncio get 10KB'] = benchmark('b10k', concurrencies=[128])
-            results[interface]['asyncio echo 10KB (iter)'] = benchmark('echoi', concurrencies=[128], post=10 * 1024)
-        with app(interface, loop='rloop'):
-            results[interface]['rloop get 10KB'] = benchmark('b10k', concurrencies=[128])
-            results[interface]['rloop echo 10KB (iter)'] = benchmark('echoi', concurrencies=[128], post=10 * 1024)
-        with app(interface, loop='uvloop'):
-            results[interface]['uvloop get 10KB'] = benchmark('b10k', concurrencies=[128])
-            results[interface]['uvloop echo 10KB (iter)'] = benchmark('echoi', concurrencies=[128], post=10 * 1024)
+        for loop in ['asyncio', 'rloop', 'uvloop', 'zuvloop']:
+            with app(interface, loop=loop):
+                results[interface][f'{loop} get 10KB'] = benchmark('b10k', concurrencies=[128])
+                results[interface][f'{loop} echo 10KB (iter)'] = benchmark('echoi', concurrencies=[128], post=10 * 1024)
+                results[interface][f'{loop} io 10ms'] = benchmark('io10', concurrencies=[960])
     return results
+
+
+def _runtimes(runs):
+    results = {}
+    for title, name, run_opts in runs:
+        with app(name, **run_opts):
+            results[f'{title} get 10KB'] = benchmark('b10k', concurrencies=[128])
+            results[f'{title} echo 10KB (iter)'] = benchmark('echoi', concurrencies=[128], post=10 * 1024)
+            results[f'{title} io 10ms'] = benchmark('io10', concurrencies=[960])
+    return results
+
+
+def runtimes_gil():
+    wsgi_threading = _runtimes([('WSGI threading', 'wsgi', {})])
+    return {
+        'asgi': _runtimes(
+            [
+                ('ASGI asyncio', 'asgi', {'loop': 'asyncio'}),
+                ('ASGI trio', 'asgi', {'pyrt': 'trio', 'module': 'asgi_trio'}),
+            ]
+        ),
+        'rsgi': _runtimes(
+            [
+                ('RSGI asyncio', 'rsgi', {'loop': 'asyncio'}),
+                ('RSGI trio', 'rsgi', {'pyrt': 'trio', 'module': 'rsgi_trio'}),
+            ]
+        ),
+        'wsgi': {
+            **wsgi_threading,
+            **_runtimes([('WSGI gevent', 'wsgi', {'pyrt': 'gevent', 'module': 'wsgi_gevent'})]),
+        },
+        'sync': {
+            **_runtimes([('RSGI threading', 'rsgi', {'pyrt': 'threading', 'module': 'rsgi_sync'})]),
+            **wsgi_threading,
+        },
+    }
+
+
+def runtimes_ft():
+    asyncio_opts = {'loop': 'asyncio', 'procs': 2}
+    tonio_opts = {'threads': 4, 'pyrt_threads': 2}
+    return {
+        'asgi': _runtimes(
+            [
+                ('ASGI asyncio', 'asgi', asyncio_opts),
+                ('ASGI tonio', 'asgi', {'pyrt': 'tonio-colored', 'module': 'asgi_tonio', **tonio_opts}),
+            ]
+        ),
+        'rsgi': _runtimes(
+            [
+                ('RSGI asyncio', 'rsgi', asyncio_opts),
+                ('RSGI tonio-colored', 'rsgi', {'pyrt': 'tonio-colored', 'module': 'rsgi_tonio', **tonio_opts}),
+                ('RSGI tonio-gen', 'rsgi', {'pyrt': 'tonio-gen', 'module': 'rsgi_tonio_gen', **tonio_opts}),
+            ]
+        ),
+    }
 
 
 def vs_asgi():
     results = {}
     benches = {'get 10KB': ('b10k', {}), 'echo 10KB (iter)': ('echoi', {'post': 10 * 1024})}
-    for fw in ['granian_asgi', 'gunicorn_asgi', 'uvicorn_h11', 'uvicorn_httptools', 'hypercorn']:
+    for fw in ['granian_asgi', 'gunicorn_asgi', 'uvicorn_h11', 'uvicorn_httptools', 'uvicorn_zttp', 'hypercorn']:
         for key, bench_data in benches.items():
             route, opts = bench_data
             opts['concurrencies'] = [128]
@@ -327,13 +419,13 @@ def vs_wsgi():
 def vs_http2():
     results = {}
     benches = {'get 10KB': ('b10k', {}), 'echo 10KB (iter)': ('echoi', {'post': 10 * 1024})}
-    for fw in ['granian_asgi', 'hypercorn']:
+    for fw in ['granian_asgi', 'gunicorn_asgi', 'uvicorn_zttp', 'hypercorn']:
         for key, bench_data in benches.items():
             route, opts = bench_data
             opts['concurrencies'] = [128]
             fw_app = fw.split('_')[1] if fw.startswith('granian') else fw
             title = ' '.join(item.title() for item in fw.split('_'))
-            with app(fw_app, http='2', threads=2):
+            with app(fw_app, http='2'):
                 results[f'{title} {key}'] = benchmark(route, h2=True, **opts)
     return results
 
@@ -383,7 +475,7 @@ def vs_ws():
     ]:
         fw_app = fw.split('_')[1] if fw.startswith('granian') else fw
         title = ' '.join(item.title() for item in fw.split('_'))
-        with app(fw_app, ws=True, threads=2, app_path='ws.app'):
+        with app(fw_app, ws=True, app_path='ws.app'):
             results[title] = benchmark_ws()
     return results
 
@@ -403,6 +495,9 @@ def run():
         'loops': loops,
         'concurrency_p': concurrency_proc,
         'concurrency_t': concurrency_threads,
+        'concurrency_tonio': concurrency_tonio,
+        'runtimes_gil': runtimes_gil,
+        'runtimes_ft': runtimes_ft,
         'vs_asgi': vs_asgi,
         'vs_wsgi': vs_wsgi,
         'vs_http2': vs_http2,

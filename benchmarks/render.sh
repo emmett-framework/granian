@@ -9,21 +9,17 @@ noir -v "benv=$BENV" \
     -c wsdata:results/vs_ws.json \
     templates/vs.md > vs.md
 
-noir -v "benv=$BENV" -v pyvb=310 \
-    -c data310:results/py310.json \
-    -c data311:results/py311.json \
-    -c data312:results/py312.json \
-    -c data312:results/py312.json \
-    -c data313:results/py313.json \
-    -c data314:results/py314.json \
-    templates/pyver.md > pyver.md
-
 noir -v "benv=$BENV" \
-    -c datal:results/loops.json \
-    -c datat310:results/ti_py310.json \
-    -c datat311:results/ti_py311.json \
+    -c data:results/loops.json \
+    -c dataft:results/loops_ft.json \
     templates/asyncio.md > asyncio.md
 
 noir -v "benv=$BENV" \
     -c data:results/concurrency.json \
+    -c dataft:results/concurrency_ft.json \
     templates/concurrency.md > concurrency.md
+
+noir -v "benv=$BENV" \
+    -c data:results/runtimes.json \
+    -c dataft:results/runtimes_ft.json \
+    templates/runtimes.md > runtimes.md

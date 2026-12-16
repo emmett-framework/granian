@@ -15,23 +15,40 @@ The benchmark consists of an HTTP GET request returning a 1KB plain-text respons
 
 ### Workers
 
-| Interface | Workers | Concurrency | Total requests | RPS | avg latency | max latency |
-| --- | --- | --- | --- | --- | --- | --- |
-{{ for interface in ["asgi", "rsgi", "wsgi"]: }}
-{{ for run in data.results["concurrency_p"][interface].values(): }}
-{{ res = run["res"][str(run["c"])] }}
-| {{ =interface.upper() }} | {{ =run["p"] }} | {{ =run["c"] }} | {{ =res["requests"]["total"] }} | {{ =res["requests"]["rps"] }} | {{ =fmt_ms(res["latency"]["avg"]) }} | {{ =fmt_ms(res["latency"]["max"]) }} |
-{{ pass }}
-{{ pass }}
+#### GIL
+
+{{ _data = data.results["concurrency_p"] }}
+{{ include './_workers_table.tpl' }}
+
+#### Free-threaded
+
+{{ _data = dataft.results["concurrency_p"] }}
+{{ include './_workers_table.tpl' }}
 
 ### Runtime threads
 
-| Interface | Mode | Threads | Total requests | RPS | avg latency | max latency |
+#### GIL
+
+| Interface | Mode | Threads | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- | --- | --- |
 {{ for interface in ["asgi", "rsgi", "wsgi"]: }}
 {{ for run in data.results["concurrency_t"][interface].values(): }}
 {{ ckey = list(run["res"].keys())[0] }}
 {{ res = run["res"][ckey] }}
-| {{ =interface.upper() }} | {{ =run["m"].upper() }} | {{ =run["t"] }} | {{ =res["requests"]["total"] }} | {{ =res["requests"]["rps"] }} | {{ =fmt_ms(res["latency"]["avg"]) }} | {{ =fmt_ms(res["latency"]["max"]) }} |
+| {{ =interface.upper() }} | {{ =run["m"].upper() }} | {{ =run["t"] }} | {{ =res["requests"]["total"] }} | {{ =res["requests"]["rps"] }} | {{ =fmt_ms(res["latency"]["avg"]) }} | {{ =fmt_ms(res["latency"]["p99"]) }} |
+{{ pass }}
+{{ pass }}
+
+#### Free-threaded
+
+Tests are run with `--py-runtime tonio` and `--runtime-mode mt`, combining different numbers of runtime threads and Python runtime threads (`--py-runtime-threads`).
+
+| Interface | Threads | Python threads | Total requests | RPS | avg latency | p99 latency |
+| --- | --- | --- | --- | --- | --- | --- |
+{{ for interface in ["asgi", "rsgi"]: }}
+{{ for run in dataft.results["concurrency_tonio"][interface].values(): }}
+{{ ckey = list(run["res"].keys())[0] }}
+{{ res = run["res"][ckey] }}
+| {{ =interface.upper() }} | {{ =run["t"] }} | {{ =run["pt"] }} | {{ =res["requests"]["total"] }} | {{ =res["requests"]["rps"] }} | {{ =fmt_ms(res["latency"]["avg"]) }} | {{ =fmt_ms(res["latency"]["p99"]) }} |
 {{ pass }}
 {{ pass }}

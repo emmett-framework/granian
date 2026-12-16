@@ -58,7 +58,7 @@ winloop = [
     'winloop>=0.2.2; sys_platform == "win32" and platform_python_implementation == "CPython"',
 ]
 zuvloop = [
-    'zuvloop>=0.0.22',
+    'zuvloop>=0.0.22; python_version >= "3.12"',
 ]
 
 all = ['granian[dotenv,pname,reload]']

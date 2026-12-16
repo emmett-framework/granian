@@ -102,13 +102,3 @@ def app(scope, receive, send):
 async def async_app(scope, receive, send):
     handler = routes.get(scope['path'], handle_404)
     return await handler(scope, receive, send)
-
-
-def granian(wrk, thr):
-    from granian import Granian
-
-    Granian('asgi:app', workers=int(wrk), threads=int(thr), interface='asgi').serve()
-
-
-if __name__ == '__main__':
-    granian(sys.argv[1], sys.argv[2])

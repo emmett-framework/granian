@@ -6,11 +6,7 @@ clients = set()
 def broadcast(message):
     tasks = []
     for ws in list(clients):
-        tasks.append(
-            asyncio.ensure_future(
-                ws({'type': 'websocket.send', 'bytes': message, 'text': None})
-            )
-        )
+        tasks.append(asyncio.ensure_future(ws({'type': 'websocket.send', 'text': message})))
     return asyncio.gather(*tasks, return_exceptions=True)
 
 
@@ -25,7 +21,7 @@ async def app(scope, receive, send):
                 continue
             if msg['type'] == 'websocket.disconnect':
                 break
-            await broadcast(msg['bytes'])
+            await broadcast(msg['text'])
 
     finally:
         clients.remove(send)

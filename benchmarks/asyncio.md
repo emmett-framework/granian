@@ -4,9 +4,10 @@
 
 ## AsyncIO-specific benchmarks
 
-Run at: Wed 05 Aug 2026, 17:39    
-Environment: AMD Ryzen 7 5700X @ Gentoo Linux 6.18.41 (CPUs: 16)    
-Granian version: 2.8.1
+Run at: Wed 16 Dec 2026, 01:49    
+Environment: AMD Ryzen 7 5700X @ Gentoo Linux 6.18.65 (CPUs: 16)    
+Python version: 3.14    
+Granian version: 3.0.0
 
 Same methodology of the main benchmarks applies.
 
@@ -14,32 +15,64 @@ Same methodology of the main benchmarks applies.
 
 Comparison between different AsyncIO event loops on async protocols.
 
-| Request | Total requests | RPS | avg latency | max latency |
+The *io* benchmark consists of an HTTP GET request waiting 10ms before returning a 10 bytes plain-text response.
+
+#### GIL
+
+| Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| ASGI asyncio get 10KB (c128) | 852931 | 85281 | 1.495ms | 55.368ms |
-| ASGI asyncio echo 10KB (iter) (c128) | 327496 | 32751 | 3.895ms | 69.804ms |
-| ASGI rloop get 10KB (c128) | 1249304 | 124909 | 1.021ms | 56.193ms |
-| ASGI rloop echo 10KB (iter) (c128) | 616976 | 61688 | 2.067ms | 67.253ms |
-| ASGI uvloop get 10KB (c128) | 1279888 | 127962 | 0.997ms | 34.37ms |
-| ASGI uvloop echo 10KB (iter) (c128) | 621551 | 62146 | 2.053ms | 48.604ms |
-| RSGI asyncio get 10KB (c128) | 834524 | 83449 | 1.527ms | 69.925ms |
-| RSGI asyncio echo 10KB (iter) (c128) | 294914 | 29494 | 4.31ms | 55.038ms |
-| RSGI rloop get 10KB (c128) | 1255607 | 125535 | 1.016ms | 41.315ms |
-| RSGI rloop echo 10KB (iter) (c128) | 541029 | 54100 | 2.358ms | 50.119ms |
-| RSGI uvloop get 10KB (c128) | 1253244 | 125285 | 1.017ms | 64.307ms |
-| RSGI uvloop echo 10KB (iter) (c128) | 540926 | 54069 | 2.358ms | 64.165ms |
+| ASGI asyncio get 10KB (c128) | 942183 | 94207 | 1.357ms | 2.399ms |
+| ASGI asyncio echo 10KB (iter) (c128) | 327621 | 32764 | 3.905ms | 5.585ms |
+| ASGI asyncio io 10ms (c960) | 620656 | 62112 | 15.452ms | 23.491ms |
+| ASGI rloop get 10KB (c128) | 1446088 | 144578 | 0.884ms | 1.24ms |
+| ASGI rloop echo 10KB (iter) (c128) | 703531 | 70337 | 1.818ms | 2.591ms |
+| ASGI rloop io 10ms (c960) | 830954 | 83131 | 11.542ms | 16.305ms |
+| ASGI uvloop get 10KB (c128) | 1529248 | 152875 | 0.836ms | 1.196ms |
+| ASGI uvloop echo 10KB (iter) (c128) | 774442 | 77434 | 1.652ms | 2.376ms |
+| ASGI uvloop io 10ms (c960) | 785939 | 78626 | 12.204ms | 18.192ms |
+| ASGI zuvloop get 10KB (c128) | 1630848 | 163030 | 0.784ms | 1.123ms |
+| ASGI zuvloop echo 10KB (iter) (c128) | 814887 | 81481 | 1.57ms | 2.234ms |
+| ASGI zuvloop io 10ms (c960) | 721739 | 72220 | 13.288ms | 20.955ms |
+| RSGI asyncio get 10KB (c128) | 775777 | 77569 | 1.649ms | 2.469ms |
+| RSGI asyncio echo 10KB (iter) (c128) | 194318 | 19440 | 6.584ms | 9.257ms |
+| RSGI asyncio io 10ms (c960) | 541836 | 54235 | 17.697ms | 23.753ms |
+| RSGI rloop get 10KB (c128) | 2144287 | 214287 | 0.596ms | 0.898ms |
+| RSGI rloop echo 10KB (iter) (c128) | 533383 | 53330 | 2.398ms | 3.433ms |
+| RSGI rloop io 10ms (c960) | 858032 | 85829 | 11.179ms | 14.094ms |
+| RSGI uvloop get 10KB (c128) | 2402209 | 240060 | 0.532ms | 0.797ms |
+| RSGI uvloop echo 10KB (iter) (c128) | 637226 | 63710 | 2.007ms | 2.885ms |
+| RSGI uvloop io 10ms (c960) | 842977 | 84319 | 11.373ms | 15.552ms |
+| RSGI zuvloop get 10KB (c128) | 2433747 | 243221 | 0.525ms | 0.753ms |
+| RSGI zuvloop echo 10KB (iter) (c128) | 674805 | 67466 | 1.896ms | 2.596ms |
+| RSGI zuvloop io 10ms (c960) | 740241 | 74068 | 12.956ms | 19.924ms |
 
-### Task implementation
 
-Comparison between Granian Rust AsyncIO task implementation and stdlib one on ASGI protocol.
+#### Free-threaded
 
-| Python version | Request | Total requests | RPS | avg latency | max latency |
-| --- | --- | --- | --- | --- | --- |
-| 3.10 | asyncio get 10KB (c128) | 746970 | 74686 | 1.707ms | 57.866ms |
-| 3.10 | asyncio echo 10KB (iter) (c128) | 286332 | 28638 | 4.456ms | 56.752ms |
-| 3.10 | rust get 10KB (c128) | 887365 | 88726 | 1.439ms | 24.96ms |
-| 3.10 | rust echo 10KB (iter) (c128) | 264384 | 26444 | 4.822ms | 245.077ms |
-| 3.11 | asyncio get 10KB (c128) | 784057 | 78399 | 1.626ms | 56.582ms |
-| 3.11 | asyncio echo 10KB (iter) (c128) | 307002 | 30703 | 4.158ms | 61.533ms |
-| 3.11 | rust get 10KB (c128) | 952725 | 95253 | 1.339ms | 48.13ms |
-| 3.11 | rust echo 10KB (iter) (c128) | 290548 | 29058 | 4.392ms | 243.4ms |
+| Request | Total requests | RPS | avg latency | p99 latency |
+| --- | --- | --- | --- | --- |
+| ASGI asyncio get 10KB (c128) | 1312813 | 131246 | 0.974ms | 1.397ms |
+| ASGI asyncio echo 10KB (iter) (c128) | 672471 | 67239 | 1.902ms | 2.497ms |
+| ASGI asyncio io 10ms (c960) | 862506 | 86277 | 11.12ms | 13.021ms |
+| ASGI rloop get 10KB (c128) | 2225929 | 222469 | 0.574ms | 1.118ms |
+| ASGI rloop echo 10KB (iter) (c128) | 1205919 | 120551 | 1.06ms | 1.882ms |
+| ASGI rloop io 10ms (c960) | 870098 | 87050 | 11.02ms | 12.196ms |
+| ASGI uvloop get 10KB (c128) | 2264946 | 226342 | 0.564ms | 1.048ms |
+| ASGI uvloop echo 10KB (iter) (c128) | 1125602 | 112515 | 1.136ms | 1.71ms |
+| ASGI uvloop io 10ms (c960) | 834415 | 83487 | 11.491ms | 13.413ms |
+| ASGI zuvloop get 10KB (c128) | 2109893 | 210819 | 0.606ms | 0.996ms |
+| ASGI zuvloop echo 10KB (iter) (c128) | 1060191 | 105983 | 1.206ms | 1.777ms |
+| ASGI zuvloop io 10ms (c960) | 731114 | 73149 | 13.119ms | 15.264ms |
+| RSGI asyncio get 10KB (c128) | 1818475 | 181796 | 0.703ms | 0.947ms |
+| RSGI asyncio echo 10KB (iter) (c128) | 507873 | 50786 | 2.519ms | 2.751ms |
+| RSGI asyncio io 10ms (c960) | 850961 | 85132 | 11.271ms | 11.763ms |
+| RSGI rloop get 10KB (c128) | 2333951 | 233271 | 0.547ms | 0.827ms |
+| RSGI rloop echo 10KB (iter) (c128) | 950912 | 95072 | 1.345ms | 2.062ms |
+| RSGI rloop io 10ms (c960) | 870383 | 87072 | 11.02ms | 12.262ms |
+| RSGI uvloop get 10KB (c128) | 2369748 | 236792 | 0.539ms | 0.859ms |
+| RSGI uvloop echo 10KB (iter) (c128) | 875371 | 87518 | 1.461ms | 2.346ms |
+| RSGI uvloop io 10ms (c960) | 822855 | 82324 | 11.656ms | 13.707ms |
+| RSGI zuvloop get 10KB (c128) | 2344972 | 234333 | 0.545ms | 0.844ms |
+| RSGI zuvloop echo 10KB (iter) (c128) | 806347 | 80617 | 1.586ms | 2.599ms |
+| RSGI zuvloop io 10ms (c960) | 736241 | 73675 | 13.024ms | 14.985ms |
+

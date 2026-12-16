@@ -15,8 +15,8 @@ Unless otherwise specified in the specific benchmark section, Granian is run:
 
 - Using default configuration, thus:
   - 1 worker
-  - 1 runtime thread
-- With `--runtime-mode` set to `st` on ASGI and `mt` otherwise
+  - `auto` runtime mode
+- With `--runtime-threads 2`
 - With `--http 1` flag
 - With `--no-ws` flag
 
@@ -44,7 +44,7 @@ Granian is run with `--blocking-threads 1`.
 
 ### HTTP/2
 
-Granian is run with `--http 2` and `--runtime-threads 2`.
+Granian is run with `--http 2`.
 
 {{ _data = data.results["vs_http2"] }}
 {{ include './_vs_table.tpl' }}
@@ -68,9 +68,9 @@ Plain text response comparison simulating *long* I/O waits (10ms and 100ms).
 {{ if wsdata := globals().get("wsdata"): }}
 ### Websockets
 
-Websocket broadcasting comparison with concurrent clients sending a predefined amount of messages and receiving those messages from all the connected clients. The benchmark takes the time required for the test to run and compute the relevant throughput (in messages per second).
+Websocket broadcasting comparison with concurrent clients sending a predefined amount of messages and receiving those messages from all the connected clients. The benchmark takes the time required for the test to run and compute the relevant throughput (in messages per second). Messages are ~1KB JSON text frames, sent without compression.
 
-Granian is run with `--ws` and `--runtime-threads 2`.
+Granian is run with `--ws`.
 
 {{ _data = wsdata.results["vs_ws"] }}
 {{ include './_vs_ws_table.tpl' }}

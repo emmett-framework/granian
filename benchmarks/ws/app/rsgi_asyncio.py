@@ -9,7 +9,7 @@ clients = set()
 def broadcast(message):
     tasks = []
     for tx in list(clients):
-        tasks.append(asyncio.ensure_future(tx.write_bytes(message)))
+        tasks.append(asyncio.ensure_future(tx.write_str(message)))
     return asyncio.gather(*tasks, return_exceptions=True)
 
 

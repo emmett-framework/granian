@@ -13,6 +13,37 @@ MEASUREMENTS = []
 
 ready = asyncio.Event()
 
+_TEXT = (
+    'The quick brown fox jumps over the lazy dog while the five boxing wizards jump quickly, '
+    'and sphinx of black quartz judges my vow; pack my box with five dozen liquor jugs. '
+) * 4
+
+
+def _message(idx):
+    # a realistic payload: a chat-like JSON event of about 1 KB, sent as a text frame
+    return json.dumps(
+        {
+            'id': idx,
+            'type': 'message',
+            'channel': 'bench',
+            'ts': 1_700_000_000_000 + idx,
+            'user': {
+                'id': idx % 1000,
+                'name': f'user-{idx % 1000}',
+                'role': 'member',
+                'avatar': f'https://example.org/avatars/{idx % 1000}.png',
+            },
+            'payload': {
+                'text': _TEXT,
+                'tags': ['alpha', 'beta', 'gamma', 'delta'],
+                'mentions': [idx % 7, idx % 11, idx % 13],
+                'attachments': [],
+            },
+            'meta': {'client': 'bench', 'version': '1.0', 'seq': idx, 'priority': 'normal'},
+        },
+        separators=(',', ':'),
+    )
+
 
 def _client_redy(target):
     acks = {'all': 0}
@@ -45,7 +76,9 @@ async def _client_send(ws, messages):
 
 async def client(idx, messages, ready_signal):
     # print(f'Starting client {idx}..')
-    async with websockets.connect('ws://127.0.0.1:8000') as ws:
+    # no compression (not every server negotiates it) and no client keepalive: a long run
+    # under a saturated client loop must not be cut by the client's own ping timeout
+    async with websockets.connect('ws://127.0.0.1:8000', compression=None, ping_interval=None) as ws:
         ready_signal()
         await ready.wait()
         # print(f'Client {idx} ready')
@@ -64,7 +97,7 @@ async def client(idx, messages, ready_signal):
 
 async def benchmark(run):
     # print(f'Starting benchmark run {run}..')
-    messages = [f'msg{str(idx).zfill(len(str(MSG_NO)))}'.encode('utf8') for idx in range(MSG_NO)]
+    messages = [_message(idx) for idx in range(MSG_NO)]
     client_ready = _client_redy(CONCURRENCY)
     tasks = []
     for idx in range(CONCURRENCY):
