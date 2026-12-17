@@ -825,6 +825,9 @@ class MTServer(AbstractServer[WorkerThread]):
             sig=sig,
         )
 
+    def _handoff_metrics(self, idx):
+        self._metrics.handoff(idx)
+
     def _check_gil(self):
         try:
             assert sys._is_gil_enabled() is False

@@ -377,6 +377,8 @@ class AbstractServer(Generic[WT]):
             self.respawned_wrks[idx] = time.monotonic()
             logger.info(f'Respawning worker-{idx + 1}')
             old_wrk = self.wrks.pop(idx)
+            if self.metrics_enabled:
+                self._handoff_metrics(idx)
             wrk = self._spawn_worker(idx=idx, target=spawn_target, callback_loader=target_loader)
             wrk.start()
             self.wrks.insert(idx, wrk)
@@ -504,6 +506,9 @@ class AbstractServer(Generic[WT]):
     def _stop_metrics(self):
         self._metrics_sig.set()
 
+    def _handoff_metrics(self, idx):
+        pass
+
     def startup(self, spawn_target, target_loader):
         self.pid = os.getpid()
         logger.info(f'Starting granian (main PID: {self.pid})')
@@ -578,7 +583,7 @@ class AbstractServer(Generic[WT]):
                 self.respawned_wrks.clear()
                 self.main_loop_interrupt.clear()
                 self._respawn_workers(workers, spawn_target, target_loader)
-                self._metrics.incr_respawn_err(1)
+                self._metrics.incr_respawn_err(len(workers))
 
             if self.reload_signal:
                 self._reload(spawn_target, target_loader)
