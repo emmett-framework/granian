@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from granian import Granian
+from granian._granian import BUILD_GIL
 
 
 IS_WIN = sys.platform == 'win32'
@@ -33,6 +34,8 @@ async def _server(interface, runtime_mode, ws=True, tls=False, static_mount=Fals
         'websockets': ws,
         'workers_kill_timeout': 1,
     }
+    if not BUILD_GIL:
+        kwargs.pop('workers_kill_timeout')
     if tls:
         if tls == 'private':
             kwargs['ssl_cert'] = certs_path / 'pcert.pem'

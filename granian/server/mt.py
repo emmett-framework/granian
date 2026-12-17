@@ -859,6 +859,10 @@ class MTServer(AbstractServer[WorkerThread]):
             logger.error('The resource monitor is not supported on the free-threaded build')
             raise ConfigurationError('workers_max_rss')
 
+        if self.workers_kill_timeout:
+            logger.error('The workers kill timeout is not supported on the free-threaded build')
+            raise ConfigurationError('workers_kill_timeout')
+
         super().serve(
             spawn_target,
             target_loader,
