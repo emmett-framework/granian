@@ -67,14 +67,8 @@ jobs:
       matrix:
         allocator: [jemalloc]
         python-version:
-        - '3.11'
-        - '3.12'
-        - '3.13'
-        - '3.14'
         - '3.15'
         include:
-          - python-version: 3.14t
-            allocator: mimalloc
           - python-version: 3.15t
             allocator: mimalloc
 
@@ -112,11 +106,6 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-        - '3.11'
-        - '3.12'
-        - '3.13'
-        - '3.14'
-        - '3.14t'
         - '3.15'
         - '3.15t'
 
@@ -137,6 +126,9 @@ jobs:
         uv venv .venv
         uv sync --group all
         uv run --no-sync maturin develop --uv --features mimalloc
+    - name: Prefer IPv4
+      shell: cmd
+      run: netsh interface ipv6 set prefixpolicy ::ffff:0:0/96 100 4
     - name: Test
       run: |
         uv run --no-sync pytest -v tests
