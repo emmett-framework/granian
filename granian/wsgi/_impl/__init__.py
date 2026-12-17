@@ -41,7 +41,7 @@ def _build_access_logger(fmt):
 
 
 def _build_basic_environ(scope_opts):
-    basic_env: dict[str, Any] = {
+    return {
         'GATEWAY_INTERFACE': 'CGI/1.1',
         'SCRIPT_NAME': scope_opts.get('url_path_prefix') or '',
         'SERVER_SOFTWARE': 'Granian',
@@ -53,4 +53,3 @@ def _build_basic_environ(scope_opts):
         'wsgi.run_once': False,
         'wsgi.version': (1, 0),
     }
-    return basic_env
