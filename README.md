@@ -511,7 +511,7 @@ Granian exposes the following runtime metrics in Prometheus format. All the metr
 | `worker_lifetime` | counter | seconds | worker | Current lifetime of the worker |
 | `connections_active` | gauge | absolute number | worker | Number of active connections |
 | `connections_handled` | counter | absolute number | worker | Number of accepted connections |
-| `connections_err` | gauge | absolute number | worker | Number of failed connections |
+| `connections_err` | counter | absolute number | worker | Number of failed connections |
 | `requests_handled` | counter | absolute number | worker | Number of processed requests |
 | `static_requests_handled` | counter | absolute number | worker | Number of processed requests for static files |
 | `static_requests_err` | counter | absolute number | worker | Number of requests for static files resulted in a non 200 response code |
