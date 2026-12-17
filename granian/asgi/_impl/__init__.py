@@ -43,8 +43,8 @@ class _LifespanProtocol:
     def _handle_startup_failed(self, message):
         assert not self.event_startup.is_set(), self.error_transition
         assert not self.event_shutdown.is_set(), self.error_transition
-        self.event_startup.set()
         self.failure_startup = True
+        self.event_startup.set()
         if message.get('message'):
             logger.error(message['message'])
 
@@ -56,8 +56,8 @@ class _LifespanProtocol:
     def _handle_shutdown_failed(self, message):
         assert self.event_startup.is_set(), self.error_transition
         assert not self.event_shutdown.is_set(), self.error_transition
-        self.event_shutdown.set()
         self.failure_shutdown = True
+        self.event_shutdown.set()
         if message.get('message'):
             logger.error(message['message'])
 

@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from granian._granian import BUILD_GIL
-from granian.server.embed import Server as EmbeddedGranian
+from granian.server.embed.asyncio import Server as EmbeddedGranian
 
 
 async def app(scope, protocol):

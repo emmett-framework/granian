@@ -639,16 +639,25 @@ server.on_reload(my_hook)
 
 ### Embedding Granian in your project
 
-For projects requiring advance lifecycle management, or implementing their own process management strategy, Granian provides an *embeddable* server implementation, which provides async interfaces and won't spawn workers as processes or threads, but will run them as AsyncIO tasks.
+For projects requiring advance lifecycle management, or implementing their own process management strategy, Granian provides an *embeddable* server implementation, which provides async interfaces and won't spawn workers as processes or threads, but will run them as tasks on the runtime your project is already running.
 
-> **Warning:** the embeddable server is still experimental.
+> **Warning:** the embeddable server is experimental.
 
-> **Note:** the embeddable server only supports async protocols, thus WSGI is not supported. It's also limited to a single worker, as it runs over an existing event loop.
+> **Note:** the embeddable server only supports async protocols, thus WSGI is not supported. It's also limited to a single worker, as it runs over an existing runtime.
+
+The embeddable server comes with a dedicated implementation for each supported runtime:
+
+| Runtime | Module | Protocols |
+| --- | --- | --- |
+| AsyncIO | `granian.server.embed.asyncio` | ASGI, RSGI |
+| trio | `granian.server.embed.trio` | ASGI, RSGI |
+| TonIO | `granian.server.embed.tonio` | RSGI |
+| TonIO (colored) | `granian.server.embed.tonio.colored` | ASGI, RSGI |
 
 To embed Granian in your project, you can import the server from the relevant module:
 
 ```python
-from granian.server.embed import Server
+from granian.server.embed.asyncio import Server
 
 server = Server(my_app, interface="asgi")
 
@@ -671,6 +680,14 @@ async def my_main():
     await my_logic()
     server.stop()
     await server_task
+```
+
+> **Note:** `stop` is the only supported way to terminate the server. Cancelling `serve`, or wrapping it in a timeout, won't shut the server down.
+
+If the worker fails, for example because the ASGI lifespan startup failed, the server shuts down and `serve` raises a `granian.errors.FatalError`. You can let Granian respawn the worker instead with the `respawn_failed_workers` option:
+
+```python
+server = Server(my_app, respawn_failed_workers=True)
 ```
 
 ## Project status

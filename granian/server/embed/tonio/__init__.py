@@ -1,0 +1,155 @@
+import time
+from collections.abc import Callable
+from typing import Any
+
+import tonio
+
+from ...._granian import RSGIWorker
+from ...._types import SSLCtx
+from ....errors import FatalError
+from ....rsgi import impl as _rsgi_impl
+from ....rsgi._impl import _callbacks_from_target as _rsgi_cbs_from_target
+from ...common import AbstractWorker, HTTP1Settings, HTTP2Settings, HTTPModes, Interfaces, logger
+from ..common import AbstractEmbedServer
+
+
+class TonioWorker(AbstractWorker):
+    def __init__(self, parent, idx, target, args, sig):
+        self._sig = sig
+        super().__init__(parent, idx, target, args)
+
+    def _spawn(self, target, args):
+        self._handle = tonio.spawn(self._run(target, args))
+
+    def _id(self):
+        return id(self)
+
+    def _run(self, target, args):
+        try:
+            yield target(*args)
+        except Exception:
+            logger.error(f'Exception in worker-{self.idx + 1}', exc_info=True)
+        if not self.interrupt_by_parent:
+            logger.error(f'Unexpected exit from worker-{self.idx + 1}')
+            self.parent.interrupt_children.append(self.idx)
+            self.parent.main_loop_interrupt.set()
+
+    def start(self):
+        logger.info(f'Spawning worker-{self.idx + 1} with {self._idl}: {self._id()}')
+
+    def terminate(self):
+        self.interrupt_by_parent = True
+        self._sig.set()
+
+    def join(self):
+        return self._handle
+
+
+class Server(AbstractEmbedServer[TonioWorker]):
+    _worker_cls = TonioWorker
+    _interrupt_cls = tonio.Event
+
+    @staticmethod
+    def _spawn_rsgi_worker(
+        worker_id: int,
+        shutdown_event: Any,
+        callback: Any,
+        sock: Any,
+        runtime_threads: int,
+        runtime_blocking_threads: int | None,
+        backpressure: tuple[int, int, int],
+        http_mode: HTTPModes,
+        http1_settings: HTTP1Settings | None,
+        http2_settings: HTTP2Settings | None,
+        websockets: bool,
+        static_path: tuple[str, str, str | None, str | None] | None,
+        log_access_fmt: str | None,
+        ssl_ctx: SSLCtx,
+        scope_opts: dict[str, Any],
+    ):
+        callback, callback_init, callback_del = _rsgi_cbs_from_target(callback)
+        rsgi_app = _rsgi_impl.TonioGenRSGIApp(callback, log_access_fmt)
+        stopped = tonio.Event()
+
+        shutdown_event.add_cb(stopped.set)
+
+        callback_init()
+
+        worker = RSGIWorker(
+            worker_id,
+            sock,
+            None,
+            runtime_threads,
+            runtime_blocking_threads,
+            1,
+            0,
+            False,
+            backpressure,
+            http_mode,
+            http1_settings,
+            http2_settings,
+            websockets,
+            static_path,
+            *ssl_ctx,
+            (None, None),
+        )
+        serve = worker.serve_async_uds if (sock[0] or sock[1]).is_uds() else worker.serve_async
+        serve(rsgi_app.build(bool(log_access_fmt)), None, shutdown_event)
+        yield stopped.wait()
+        callback_del()
+
+    def _respawn_workers(self, workers, spawn_target, target_loader, delay: float = 0):
+        for idx in workers:
+            self.respawned_wrks[idx] = time.monotonic()
+            logger.info(f'Respawning worker-{idx + 1}')
+            old_wrk = self.wrks.pop(idx)
+            wrk = self._spawn_worker(idx=idx, target=spawn_target, callback_loader=target_loader)
+            wrk.start()
+            self.wrks.insert(idx, wrk)
+            yield tonio.sleep(delay)
+            logger.info(f'Stopping old worker-{idx + 1}')
+            old_wrk.terminate()
+            yield old_wrk.join()
+
+    def _stop_workers(self):
+        for wrk in self.wrks:
+            wrk.terminate()
+
+        for wrk in self.wrks:
+            yield wrk.join()
+
+        self.wrks.clear()
+
+    def _serve_loop(self, spawn_target, target_loader):
+        while True:
+            yield self.main_loop_interrupt.wait()
+            if self.interrupt_signal:
+                break
+
+            if self.interrupt_children:
+                workers = self._take_failed_workers()
+                if not workers:
+                    break
+                yield self._respawn_workers(workers, spawn_target, target_loader)
+
+            if self.reload_signal:
+                yield self._reload(spawn_target, target_loader)
+
+    def shutdown(self, exit_code=0):
+        logger.info('Shutting down granian')
+        yield self._stop_workers()
+        self._call_hooks(self.hooks_shutdown)
+        if self.bind_uds and self.bind_uds.exists():
+            self.bind_uds.unlink()
+
+    def _serve(self, spawn_target, target_loader):
+        target = target_loader()
+        self.startup(spawn_target, target)
+        yield self._serve_loop(spawn_target, target)
+        yield self.shutdown()
+        if self.interrupt_children:
+            raise FatalError('worker crash')
+
+    def serve(self, spawn_target: Callable[..., None] | None = None):
+        spawn_target = self._configure(spawn_target, {Interfaces.RSGI: self._spawn_rsgi_worker})
+        yield self._serve(spawn_target, self._load_target)
