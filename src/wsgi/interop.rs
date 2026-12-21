@@ -22,9 +22,17 @@ macro_rules! environ_set {
 }
 
 macro_rules! environ_set_header {
-    ($py:expr, $env:expr, $key:expr, $val:expr) => {
-        $env.set_item(format!("HTTP_{}", $key.as_str().replace('-', "_").to_uppercase()), $val)?
-    };
+    ($py:expr, $env:expr, $key:expr, $val:expr) => {{
+        let name = $key.as_str().as_bytes();
+        let mut key = Vec::with_capacity(5 + name.len());
+        key.extend_from_slice(b"HTTP_");
+        key.extend(
+            name.iter()
+                .map(|&b| if b == b'-' { b'_' } else { b.to_ascii_uppercase() }),
+        );
+        // header names are ASCII-only
+        $env.set_item(unsafe { String::from_utf8_unchecked(key) }, $val)?
+    }};
 }
 
 #[inline(always)]
