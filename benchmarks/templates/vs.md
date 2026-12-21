@@ -32,6 +32,8 @@ The *echo* benchmark consists of an HTTP POST request with a 10KB plain-text bod
 
 ### ASGI
 
+![ASGI chart](./charts/vs_asgi_rps.png)
+
 {{ _data = data.results["vs_asgi"] }}
 {{ include './_vs_table.tpl' }}
 
@@ -39,12 +41,16 @@ The *echo* benchmark consists of an HTTP POST request with a 10KB plain-text bod
 
 Granian is run with `--blocking-threads 1`.
 
+![WSGI chart](./charts/vs_wsgi_rps.png)
+
 {{ _data = data.results["vs_wsgi"] }}
 {{ include './_vs_table.tpl' }}
 
 ### HTTP/2
 
 Granian is run with `--http 2`.
+
+![HTTP/2 chart](./charts/vs_http2_rps.png)
 
 {{ _data = data.results["vs_http2"] }}
 {{ include './_vs_table.tpl' }}
@@ -71,6 +77,8 @@ Plain text response comparison simulating *long* I/O waits (10ms and 100ms).
 Websocket broadcasting comparison with concurrent clients sending a predefined amount of messages and receiving those messages from all the connected clients. The benchmark takes the time required for the test to run and compute the relevant throughput (in messages per second). Messages are ~1KB JSON text frames, sent without compression.
 
 Granian is run with `--ws`.
+
+![Websockets chart](./charts/vs_ws_throughput.png)
 
 {{ _data = wsdata.results["vs_ws"] }}
 {{ include './_vs_ws_table.tpl' }}

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+uv run charts.py
+
 noir -v "benv=$BENV" \
     -c data:results/base.json \
     templates/main.md > README.md
