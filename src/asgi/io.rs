@@ -721,6 +721,7 @@ impl ASGIWebsocketProtocol {
         }
 
         if let Some(mut upgrade) = self.upgrade.lock().unwrap().take() {
+            self.closed.store(true, atomic::Ordering::Release);
             return crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
                 let (status, headers) = intent.unwrap();
                 //: ASGI spec 2.3 => no error
@@ -850,6 +851,7 @@ impl ASGIWebsocketProtocol {
         let Some(mut upgrade) = self.upgrade.lock().unwrap().take() else {
             return error_flow!("Connection already upgraded");
         };
+        self.closed.store(true, atomic::Ordering::Release);
         let cbg = PyDropGuard::new(self.rt.clone(), cb);
         let task = self.rt.spawn(async move {
             //: ASGI spec 2.3 => no error
@@ -940,13 +942,6 @@ impl ASGIWebsocketProtocol {
             .compare_exchange(false, true, atomic::Ordering::Relaxed, atomic::Ordering::Relaxed)
             .is_ok()
         {
-            // unless the connection was closed
-            if self.closed.load(atomic::Ordering::Acquire) {
-                return crate::py::asyncio::done_future_into_asyncio(
-                    py,
-                    super::conversion::message_into_py(py, ASGIMessageType::WSClose(None)).map(Bound::unbind),
-                );
-            }
             return crate::py::asyncio::done_future_into_asyncio(
                 py,
                 super::conversion::message_into_py(py, ASGIMessageType::WSConnect).map(Bound::unbind),
@@ -961,7 +956,7 @@ impl ASGIWebsocketProtocol {
         let guard_disconnect = self.disconnect_guard.clone();
 
         crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
-            if !accepted.load(atomic::Ordering::Acquire) {
+            if !accepted.load(atomic::Ordering::Acquire) && !closed.load(atomic::Ordering::Acquire) {
                 // need to wait for the protocol to send the accept message and init transport
                 accepted_ev.notified().await;
             }
@@ -1004,13 +999,10 @@ impl ASGIWebsocketProtocol {
             .compare_exchange(false, true, atomic::Ordering::Relaxed, atomic::Ordering::Relaxed)
             .is_ok()
         {
-            // unless the connection was closed
-            let message = if self.closed.load(atomic::Ordering::Acquire) {
-                ASGIMessageType::WSClose(None)
-            } else {
-                ASGIMessageType::WSConnect
-            };
-            cb.call1(py, (super::conversion::message_into_py(py, message)?,))?;
+            cb.call1(
+                py,
+                (super::conversion::message_into_py(py, ASGIMessageType::WSConnect)?,),
+            )?;
             return Ok(None);
         }
 
@@ -1023,7 +1015,7 @@ impl ASGIWebsocketProtocol {
         let guard_disconnect = self.disconnect_guard.clone();
 
         let task = self.rt.spawn(async move {
-            if !accepted.load(atomic::Ordering::Acquire) {
+            if !accepted.load(atomic::Ordering::Acquire) && !closed.load(atomic::Ordering::Acquire) {
                 // need to wait for the protocol to send the accept message and init transport
                 accepted_ev.notified().await;
             }
