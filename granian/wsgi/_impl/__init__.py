@@ -12,7 +12,7 @@ class Response:
         self.headers = []
 
     def __call__(self, status: str, headers: list[tuple[str, str]], exc_info: Any = None):
-        self.status = int(status.split(' ', 1)[0])
+        self.status = int(status[:3])
         self.headers = headers
 
 

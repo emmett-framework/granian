@@ -3,9 +3,13 @@ use futures::{StreamExt, TryStreamExt, sink::SinkExt};
 use http_body_util::BodyExt;
 use hyper::{
     Response, StatusCode, body,
-    header::{HeaderMap, HeaderName, HeaderValue, SERVER as HK_SERVER},
+    header::{CONTENT_TYPE as HK_CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, SERVER as HK_SERVER},
 };
-use pyo3::{prelude::*, pybacked::PyBackedBytes, types::PyDict};
+use pyo3::{
+    prelude::*,
+    pybacked::PyBackedBytes,
+    types::{PyDict, PyTuple},
+};
 use std::{
     borrow::Cow,
     sync::{Arc, Mutex, atomic},
@@ -355,7 +359,7 @@ impl ASGIHTTPProtocol {
                 //       But that seems to be ~4% slower when the app actually just want to send 1 msg.
                 if !intent
                     .1
-                    .get("content-type")
+                    .get(HK_CONTENT_TYPE)
                     .is_some_and(|hv| hv.as_bytes().starts_with(b"text/event-stream"))
                 {
                     let mut response_intent = self.response_intent.lock().unwrap();
@@ -467,7 +471,7 @@ impl ASGIHTTPProtocol {
 
                 if !intent
                     .1
-                    .get("content-type")
+                    .get(HK_CONTENT_TYPE)
                     .is_some_and(|hv| hv.as_bytes().starts_with(b"text/event-stream"))
                 {
                     let mut response_intent = self.response_intent.lock().unwrap();
@@ -1152,6 +1156,13 @@ fn adapt_headers(py: Python, message: &Bound<PyDict>) -> Result<HeaderMap> {
         .try_iter()?
         .flatten()
     {
+        if let Ok(htup) = headers_item.cast::<PyTuple>()
+            && let Ok((key, value)) = htup.extract::<(&[u8], &[u8])>()
+        {
+            ret.append(HeaderName::from_bytes(key)?, HeaderValue::from_bytes(value)?);
+            continue;
+        }
+
         let htup = headers_item.extract::<Vec<PyBackedBytes>>()?;
         if htup.len() != 2 {
             return error_message!();
@@ -1191,8 +1202,8 @@ fn ws_message_into_rs(py: Python, message: &Bound<PyDict>) -> PyResult<Message> 
         message.get_item(pyo3::intern!(py, "text"))?,
     ) {
         (Some(item), None) => {
-            let data: Cow<[u8]> = item.extract().unwrap_or(EMPTY_BYTES);
-            Ok(data[..].into())
+            let data: Box<[u8]> = item.extract::<Cow<[u8]>>().unwrap_or(EMPTY_BYTES).into();
+            Ok(Message::Binary(body::Bytes::from(data)))
         }
         (None, Some(item)) => Ok(Message::Text(item.extract::<String>().unwrap_or(EMPTY_STRING).into())),
         (Some(itemb), Some(itemt)) => match (itemb.is_none(), itemt.is_none()) {

@@ -1,7 +1,7 @@
 use futures::{StreamExt, sink::SinkExt};
 use http_body_util::BodyExt;
 use hyper::body;
-use pyo3::{prelude::*, pybacked::PyBackedStr};
+use pyo3::prelude::*;
 use std::{
     borrow::Cow,
     sync::{Arc, Mutex, RwLock, atomic},
@@ -14,6 +14,7 @@ use super::{
     types::{PyResponse, PyResponseBody, PyResponseFile, PyResponseFileRange},
 };
 use crate::{
+    conversion::{CollectedBytesToPy, HeadersFromPy},
     py::interop::{PyAbortHandle, PyDropGuard},
     runtime::{Runtime, RuntimeRef},
     utils::ResponseBodyStream,
@@ -70,7 +71,7 @@ impl HTTPProtocol {
             let task = self.rt.spawn(async move {
                 match rx.collect().await {
                     Ok(data) => cbg.run(move |py, (cb_ok, cb_err)| {
-                        _ = cb_ok.call1(py, (data.to_bytes(),));
+                        _ = cb_ok.call1(py, (CollectedBytesToPy(data),));
                         drop(cb_err);
                     }),
                     _ => cbg.run(move |py, (cb_ok, cb_err)| {
@@ -103,35 +104,35 @@ impl HTTPProtocol {
         errors::error_proto!()
     }
 
-    #[pyo3(signature = (status=200, headers=vec![]))]
-    fn write(&self, status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>) {
+    #[pyo3(signature = (status=200, headers=HeadersFromPy::empty()))]
+    fn write(&self, status: u16, headers: HeadersFromPy) {
         if let Some(tx) = self.tx.lock().unwrap().take() {
-            _ = tx.send(PyResponse::Body(PyResponseBody::empty(status, headers)));
+            _ = tx.send(PyResponse::Body(PyResponseBody::empty(status, headers.0)));
         }
     }
 
-    #[pyo3(signature = (status=200, headers=vec![], body=vec![].into()))]
-    fn write_bytes(&self, status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, body: Cow<[u8]>) {
+    #[pyo3(signature = (status=200, headers=HeadersFromPy::empty(), body=vec![].into()))]
+    fn write_bytes(&self, status: u16, headers: HeadersFromPy, body: Cow<[u8]>) {
         if let Some(tx) = self.tx.lock().unwrap().take() {
             _ = tx.send(PyResponse::Body(PyResponseBody::from_bytes(
                 status,
-                headers,
+                headers.0,
                 body.into(),
             )));
         }
     }
 
-    #[pyo3(signature = (status=200, headers=vec![], body=String::new()))]
-    fn write_str(&self, status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, body: String) {
+    #[pyo3(signature = (status=200, headers=HeadersFromPy::empty(), body=String::new()))]
+    fn write_str(&self, status: u16, headers: HeadersFromPy, body: String) {
         if let Some(tx) = self.tx.lock().unwrap().take() {
-            _ = tx.send(PyResponse::Body(PyResponseBody::from_string(status, headers, body)));
+            _ = tx.send(PyResponse::Body(PyResponseBody::from_string(status, headers.0, body)));
         }
     }
 
     #[pyo3(signature = (status, headers, file))]
-    fn write_file(&self, status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, file: String) {
+    fn write_file(&self, status: u16, headers: HeadersFromPy, file: String) {
         if let Some(tx) = self.tx.lock().unwrap().take() {
-            _ = tx.send(PyResponse::File(PyResponseFile::new(status, headers, file)));
+            _ = tx.send(PyResponse::File(PyResponseFile::new(status, headers.0, file)));
         }
     }
 
@@ -139,7 +140,7 @@ impl HTTPProtocol {
     fn write_file_range(
         &self,
         status: u16,
-        headers: Vec<(PyBackedStr, PyBackedStr)>,
+        headers: HeadersFromPy,
         file: String,
         start: u64,
         end: u64,
@@ -149,19 +150,19 @@ impl HTTPProtocol {
         }
         if let Some(tx) = self.tx.lock().unwrap().take() {
             _ = tx.send(PyResponse::FileRange(PyResponseFileRange::new(
-                status, headers, file, start, end,
+                status, headers.0, file, start, end,
             )));
         }
         Ok(())
     }
 
-    #[pyo3(signature = (status=200, headers=vec![]))]
-    fn writer(&self, status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>) -> PyResult<HTTPWriter> {
+    #[pyo3(signature = (status=200, headers=HeadersFromPy::empty()))]
+    fn writer(&self, status: u16, headers: HeadersFromPy) -> PyResult<HTTPWriter> {
         if let Some(tx) = self.tx.lock().unwrap().take() {
             let (body_tx, body_stream) = ResponseBodyStream::new(self.disconnect_guard.clone());
             _ = tx.send(PyResponse::Body(PyResponseBody::new(
                 status,
-                headers,
+                headers.0,
                 BodyExt::boxed(body_stream),
             )));
             return Ok(HTTPWriter::new(self.rt.clone(), body_tx));
@@ -189,7 +190,7 @@ impl HTTPProtocol {
 
     fn close(&self) {
         if let Some(tx) = self.tx() {
-            let _ = tx.send(PyResponse::Body(PyResponseBody::empty(500, Vec::new())));
+            let _ = tx.send(PyResponse::Body(PyResponseBody::empty(500, HeadersFromPy::empty().0)));
         }
     }
 
@@ -197,7 +198,7 @@ impl HTTPProtocol {
         if let Some(rx) = self.body.lock().unwrap().take() {
             return crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
                 match rx.collect().await {
-                    Ok(data) => crate::py::asyncio::FutureResultToPy::Bytes(data.to_bytes()),
+                    Ok(data) => crate::py::asyncio::FutureResultToPy::Bytes(CollectedBytesToPy(data)),
                     _ => crate::py::asyncio::FutureResultToPy::Err(errors::error_read!()),
                 }
             });
@@ -650,7 +651,7 @@ impl WebsocketWriter {
         let task = self.rt.spawn(async move {
             if !closed
                 && let Some(stream) = &mut *(transport.lock().await)
-                && let Ok(()) = stream.send(bdata[..].into()).await
+                && let Ok(()) = stream.send(Message::Binary(body::Bytes::from(bdata))).await
             {
                 cbg.run(move |py, (cb_ok, cb_err)| {
                     _ = cb_ok.call0(py);
@@ -701,7 +702,7 @@ impl WebsocketWriter {
         crate::py::asyncio::future_into_asyncio_futlike(self.rt.clone(), py, async move {
             if !closed
                 && let Some(stream) = &mut *(transport.lock().await)
-                && let Ok(()) = stream.send(bdata[..].into()).await
+                && let Ok(()) = stream.send(Message::Binary(body::Bytes::from(bdata))).await
             {
                 return crate::py::asyncio::FutureResultToPy::None;
             }

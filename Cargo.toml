@@ -35,7 +35,6 @@ anyhow = "=1.0"
 bytes = "1.11"
 ciborium = "=0.2"
 crossbeam-channel = "0.5"
-encoding_rs = "=0.8"
 futures = "=0.3"
 futures-util = { version = "=0.3", default-features = false }
 http-body-util = { version = "=0.1" }
@@ -45,6 +44,7 @@ interprocess = { version = "=2.3", git = "https://github.com/kotauskas/interproc
 itertools = "0.15"
 libc = "=0.2"
 log = "0.4"
+memchr = "=2.8"
 mimalloc = { version = "0.1.49", default-features = false, features = ["local_dynamic_tls"], optional = true }
 mime_guess = "=2.0"
 pem = "=3.0"

@@ -1,5 +1,8 @@
-use hyper::header;
-use pyo3::{IntoPyObjectExt, prelude::*, pybacked::PyBackedStr};
+use hyper::{
+    body::{Buf, Bytes},
+    header,
+};
+use pyo3::{IntoPyObjectExt, prelude::*, types::PyList};
 
 use crate::{
     http,
@@ -15,6 +18,33 @@ impl<'p> IntoPyObject<'p> for Utf8BytesToPy {
 
     fn into_pyobject(self, py: Python<'p>) -> Result<Self::Output, Self::Error> {
         self.0.as_str().into_bound_py_any(py)
+    }
+}
+
+pub(crate) struct CollectedBytesToPy(pub http_body_util::Collected<Bytes>);
+
+impl<'p> IntoPyObject<'p> for CollectedBytesToPy {
+    type Target = PyAny;
+    type Output = Bound<'p, Self::Target>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'p>) -> Result<Self::Output, Self::Error> {
+        let mut buf = self.0.aggregate();
+        unsafe {
+            let ret = Bound::from_owned_ptr_or_err(
+                py,
+                pyo3::ffi::PyBytes_FromStringAndSize(std::ptr::null(), buf.remaining().cast_signed()),
+            )?;
+            let mut dst = pyo3::ffi::PyBytes_AS_STRING(ret.as_ptr()).cast_mut().cast::<u8>();
+            while buf.has_remaining() {
+                let chunk = buf.chunk();
+                let len = chunk.len();
+                std::ptr::copy_nonoverlapping(chunk.as_ptr(), dst, len);
+                dst = dst.add(len);
+                buf.advance(len);
+            }
+            Ok(ret)
+        }
     }
 }
 
@@ -71,17 +101,32 @@ pub(crate) fn worker_http2_config_from_py(py: Python, cfg: Option<Py<PyAny>>) ->
     Ok(ret)
 }
 
-#[inline(always)]
-pub(crate) fn headers_from_py(inp: Vec<(PyBackedStr, PyBackedStr)>) -> header::HeaderMap {
-    let mut headers = header::HeaderMap::with_capacity(inp.len() + 3);
-    for (key, value) in inp {
-        if let (Ok(hkey), Ok(hval)) = (
-            header::HeaderName::from_bytes(key.as_bytes()),
-            header::HeaderValue::from_str(&value),
-        ) {
-            headers.append(hkey, hval);
-        }
+pub(crate) struct HeadersFromPy(pub header::HeaderMap);
+
+impl HeadersFromPy {
+    pub fn empty() -> Self {
+        let mut headers = header::HeaderMap::with_capacity(1);
+        headers.insert(header::SERVER, http::HV_SERVER);
+        Self(headers)
     }
-    headers.entry(header::SERVER).or_insert(http::HV_SERVER);
-    headers
+}
+
+impl<'a, 'py> FromPyObject<'a, 'py> for HeadersFromPy {
+    type Error = PyErr;
+
+    fn extract(obj: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        let items = obj.cast::<PyList>()?;
+        let mut headers = header::HeaderMap::with_capacity(items.len() + 3);
+        for item in items.iter() {
+            let (key, value) = item.extract::<(&str, &str)>()?;
+            if let (Ok(hkey), Ok(hval)) = (
+                header::HeaderName::from_bytes(key.as_bytes()),
+                header::HeaderValue::from_str(value),
+            ) {
+                headers.append(hkey, hval);
+            }
+        }
+        headers.entry(header::SERVER).or_insert(http::HV_SERVER);
+        Ok(Self(headers))
+    }
 }

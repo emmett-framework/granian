@@ -1,7 +1,7 @@
 use futures::StreamExt;
 use http_body_util::BodyExt;
 use hyper::{body, header::HeaderMap};
-use pyo3::{prelude::*, pybacked::PyBackedStr};
+use pyo3::prelude::*;
 use std::{
     borrow::Cow,
     sync::{Arc, Mutex},
@@ -9,7 +9,7 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 
 use crate::{
-    conversion::headers_from_py,
+    conversion::HeadersFromPy,
     http::{HTTPResponseBody, empty_body},
     py::interop::{PyAbortHandle, PyDropGuard},
     runtime::{Runtime, RuntimeRef},
@@ -45,17 +45,17 @@ impl WSGIProtocol {
 
 #[pymethods]
 impl WSGIProtocol {
-    fn response_bytes(&self, status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, body: Cow<[u8]>) {
+    fn response_bytes(&self, status: u16, headers: HeadersFromPy, body: Cow<[u8]>) {
         if let Some(tx) = self.tx.lock().unwrap().take() {
             let data: Box<[u8]> = body.into();
             let txbody = http_body_util::Full::new(body::Bytes::from(data))
                 .map_err(|e| match e {})
                 .boxed();
-            let _ = tx.send((status, headers_from_py(headers), txbody));
+            let _ = tx.send((status, headers.0, txbody));
         }
     }
 
-    fn response_iter(&self, py: Python, status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, body: Bound<PyAny>) {
+    fn response_iter(&self, py: Python, status: u16, headers: HeadersFromPy, body: Bound<PyAny>) {
         if let Some(tx) = self.tx.lock().unwrap().take() {
             //: chan capacity 2 (the actual number we need for pipelining) * 2 to have some "margin"
             let (body_tx, body_rx) = mpsc::channel::<anyhow::Result<body::Bytes>>(4);
@@ -64,7 +64,7 @@ impl WSGIProtocol {
                 tokio_stream::wrappers::ReceiverStream::new(body_rx).map(|item| item.map(body::Frame::data)),
             );
             let txbody = BodyExt::boxed(body_stream);
-            let _ = tx.send((status, headers_from_py(headers), txbody));
+            let _ = tx.send((status, headers.0, txbody));
 
             let mut closed = false;
             loop {
@@ -110,14 +110,14 @@ impl WSGIProtocol {
         }
     }
 
-    fn _response_stream(&self, status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>) -> WSGIStreamWriter {
+    fn _response_stream(&self, status: u16, headers: HeadersFromPy) -> WSGIStreamWriter {
         let (body_tx, body_rx) = mpsc::channel::<anyhow::Result<body::Bytes>>(4);
 
         if let Some(tx) = self.tx.lock().unwrap().take() {
             let body_stream = http_body_util::StreamBody::new(
                 tokio_stream::wrappers::ReceiverStream::new(body_rx).map(|item| item.map(body::Frame::data)),
             );
-            let _ = tx.send((status, headers_from_py(headers), BodyExt::boxed(body_stream)));
+            let _ = tx.send((status, headers.0, BodyExt::boxed(body_stream)));
         }
 
         WSGIStreamWriter::new(self.rt.clone(), body_tx)

@@ -72,17 +72,39 @@ macro_rules! build_scope_common {
         scope_set!($py, $scope, "raw_path", PyBytes::new($py, raw_path.as_bytes()));
         scope_set!($py, $scope, "query_string", PyBytes::new($py, query_string.as_bytes()));
 
-        let headers = PyList::empty($py);
-        for (key, value) in &$req.headers {
-            headers.append((
-                PyBytes::new($py, key.as_str().as_bytes()),
-                PyBytes::new($py, value.as_bytes()),
-            ))?;
-        }
-        if !$req.headers.contains_key(header::HOST) {
-            let host = $req.uri.authority().map_or("", Authority::as_str);
-            headers.insert(0, (PyBytes::new($py, b"host"), PyBytes::new($py, host.as_bytes())))?;
-        }
+        let host_missing = !$req.headers.contains_key(header::HOST);
+        let headers = unsafe {
+            let headers = Bound::from_owned_ptr_or_err(
+                $py,
+                pyo3::ffi::PyList_New(($req.headers.len() + usize::from(host_missing)).cast_signed()),
+            )?;
+            let mut idx = 0;
+            if host_missing {
+                let host = $req.uri.authority().map_or("", Authority::as_str);
+                pyo3::ffi::PyList_SET_ITEM(
+                    headers.as_ptr(),
+                    idx,
+                    (PyBytes::new($py, b"host"), PyBytes::new($py, host.as_bytes()))
+                        .into_pyobject($py)?
+                        .into_ptr(),
+                );
+                idx += 1;
+            }
+            for (key, value) in &$req.headers {
+                pyo3::ffi::PyList_SET_ITEM(
+                    headers.as_ptr(),
+                    idx,
+                    (
+                        PyBytes::new($py, key.as_str().as_bytes()),
+                        PyBytes::new($py, value.as_bytes()),
+                    )
+                        .into_pyobject($py)?
+                        .into_ptr(),
+                );
+                idx += 1;
+            }
+            headers
+        };
         scope_set!($py, $scope, "headers", headers);
     };
 }

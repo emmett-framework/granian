@@ -376,7 +376,7 @@ impl PyFutureResultSetter {
 pub(crate) enum FutureResultToPy {
     None,
     Err(PyResult<()>),
-    Bytes(hyper::body::Bytes),
+    Bytes(crate::conversion::CollectedBytesToPy),
     BytesEof((hyper::body::Bytes, bool)),
     ASGIMessage(crate::asgi::types::ASGIMessageType),
     ASGIWSMessage(tokio_tungstenite::tungstenite::Message),

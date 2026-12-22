@@ -1,16 +1,20 @@
 use anyhow::Result;
 use futures::TryStreamExt;
 use http_body_util::BodyExt;
-use hyper::{Method, Uri, Version, body::Bytes, header::HeaderMap, http::uri::Authority};
+use hyper::{
+    Method, Uri, Version,
+    body::Bytes,
+    header::{HeaderMap, HeaderName},
+    http::uri::Authority,
+};
 use percent_encoding::percent_decode_str;
+use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyIterator, PyList, PyString};
-use pyo3::{prelude::*, pybacked::PyBackedStr};
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 use tokio::fs::File;
 use tokio_util::io::ReaderStream;
 
 use crate::{
-    conversion::headers_from_py,
     http::{HTTPProto, HTTPResponseBody, empty_body, response_404, response_500},
     net::SockAddr,
 };
@@ -20,23 +24,19 @@ const RSGI_PROTO_VERSION: &str = "2.0";
 #[pyclass(frozen, from_py_object, module = "granian._granian")]
 #[derive(Clone)]
 pub(crate) struct RSGIHeaders {
-    inner: HeaderMap,
+    inner: Arc<HeaderMap>,
 }
 
 impl RSGIHeaders {
     pub fn new(map: HeaderMap) -> Self {
-        Self { inner: map }
+        Self { inner: Arc::new(map) }
     }
 }
 
 #[pymethods]
 impl RSGIHeaders {
-    fn keys(&self) -> Vec<&str> {
-        let mut ret = Vec::with_capacity(self.inner.keys_len());
-        for key in self.inner.keys() {
-            ret.push(key.as_str());
-        }
-        ret
+    fn keys<'p>(&self, py: Python<'p>) -> PyResult<Bound<'p, PyList>> {
+        PyList::new(py, self.inner.keys().map(HeaderName::as_str))
     }
 
     fn values(&self) -> Vec<&str> {
@@ -51,7 +51,7 @@ impl RSGIHeaders {
 
     fn items(&self) -> Vec<(&str, &str)> {
         let mut ret = Vec::with_capacity(self.inner.len());
-        for (key, val) in &self.inner {
+        for (key, val) in self.inner.iter() {
             if let Ok(v) = val.to_str() {
                 ret.push((key.as_str(), v));
             }
@@ -71,7 +71,7 @@ impl RSGIHeaders {
     }
 
     fn __iter__<'p>(&self, py: Python<'p>) -> PyResult<Bound<'p, PyIterator>> {
-        PyIterator::from_object(PyList::new(py, self.keys())?.as_any())
+        PyIterator::from_object(self.keys(py)?.as_any())
     }
 
     fn __len__(&self) -> usize {
@@ -182,8 +182,8 @@ macro_rules! rsgi_scope_cls {
             }
 
             #[getter(authority)]
-            fn get_authority(&self) -> Option<String> {
-                self.uri.authority().map(Authority::to_string)
+            fn get_authority(&self) -> Option<&str> {
+                self.uri.authority().map(Authority::as_str)
             }
 
             #[getter(path)]
@@ -229,36 +229,36 @@ pub(crate) struct PyResponseFileRange {
 }
 
 impl PyResponseBody {
-    pub fn new(status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, body: HTTPResponseBody) -> Self {
+    pub fn new(status: u16, headers: HeaderMap, body: HTTPResponseBody) -> Self {
         Self {
             status: status.try_into().unwrap(),
-            headers: headers_from_py(headers),
+            headers,
             body,
         }
     }
 
-    pub fn empty(status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>) -> Self {
+    pub fn empty(status: u16, headers: HeaderMap) -> Self {
         Self {
             status: status.try_into().unwrap(),
-            headers: headers_from_py(headers),
+            headers,
             body: empty_body(),
         }
     }
 
-    pub fn from_bytes(status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, body: Box<[u8]>) -> Self {
+    pub fn from_bytes(status: u16, headers: HeaderMap, body: Box<[u8]>) -> Self {
         Self {
             status: status.try_into().unwrap(),
-            headers: headers_from_py(headers),
+            headers,
             body: http_body_util::Full::new(Bytes::from(body))
                 .map_err(std::convert::Into::into)
                 .boxed(),
         }
     }
 
-    pub fn from_string(status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, body: String) -> Self {
+    pub fn from_string(status: u16, headers: HeaderMap, body: String) -> Self {
         Self {
             status: status.try_into().unwrap(),
-            headers: headers_from_py(headers),
+            headers,
             body: http_body_util::Full::new(Bytes::from(body))
                 .map_err(std::convert::Into::into)
                 .boxed(),
@@ -275,10 +275,10 @@ impl PyResponseBody {
 }
 
 impl PyResponseFile {
-    pub fn new(status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, file_path: String) -> Self {
+    pub fn new(status: u16, headers: HeaderMap, file_path: String) -> Self {
         Self {
             status: status.try_into().unwrap(),
-            headers: headers_from_py(headers),
+            headers,
             file_path,
         }
     }
@@ -303,10 +303,10 @@ impl PyResponseFile {
 }
 
 impl PyResponseFileRange {
-    pub fn new(status: u16, headers: Vec<(PyBackedStr, PyBackedStr)>, file_path: String, start: u64, end: u64) -> Self {
+    pub fn new(status: u16, headers: HeaderMap, file_path: String, start: u64, end: u64) -> Self {
         Self {
             status: status.try_into().unwrap(),
-            headers: headers_from_py(headers),
+            headers,
             file_path,
             start,
             end,
