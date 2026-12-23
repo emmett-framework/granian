@@ -46,14 +46,7 @@ multiprocessing.allow_connection_pickling()
 
 class WorkerProcess(AbstractWorker):
     _idl = 'PID'
-
-    def __init__(self, parent, idx, target, args):
-        # NOTE: Python 3.14 defaults mp spawn method to 'forkserver' on Linux,
-        #       which doesn't really play well with shared sockets.
-        self._spawn_method = multiprocessing.get_start_method()
-        if self._spawn_method not in {'fork', 'spawn'}:
-            self._spawn_method = 'spawn'
-        super().__init__(parent, idx, target, args)
+    _spawn_method = 'spawn'
 
     @staticmethod
     def wrap_target(target):
