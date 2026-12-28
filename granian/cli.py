@@ -7,7 +7,7 @@ from typing import Any, TypeVar
 
 import click
 
-from .constants import HTTPModes, Interfaces, Loops, PyRuntimes, RuntimeModes, SSLProtocols
+from .constants import HTTPModes, Interfaces, Loops, PyRuntimes, RuntimeModes, SSLCipherSuites, SSLProtocols
 from .errors import FatalError
 from .http import HTTP1Settings, HTTP2Settings
 from .log import LogLevels
@@ -291,6 +291,13 @@ def option(*param_decls: str, cls: type[click.Option] | None = None, **attrs: An
     help='Set the minimum supported protocol for SSL connections.',
 )
 @option(
+    '--ssl-ciphers',
+    type=EnumType(SSLCipherSuites, case_sensitive=True),
+    multiple=True,
+    metavar='CIPHER',
+    help='Set the supported SSL cipher suites (rustls names), in preference order.',
+)
+@option(
     '--ssl-ca',
     type=click.Path(exists=True, file_okay=True, dir_okay=False, readable=True, path_type=pathlib.Path),
     help='Root SSL cerificate file for client verification',
@@ -493,6 +500,7 @@ def cli(
     ssl_keyfile: pathlib.Path | None,
     ssl_keyfile_password: str | None,
     ssl_protocol_min: SSLProtocols,
+    ssl_ciphers: tuple[SSLCipherSuites, ...],
     ssl_ca: pathlib.Path | None,
     ssl_crl: list[pathlib.Path] | None,
     ssl_client_verify: bool,
@@ -586,6 +594,7 @@ def cli(
         ssl_key=ssl_keyfile,
         ssl_key_password=ssl_keyfile_password,
         ssl_protocol_min=ssl_protocol_min,
+        ssl_ciphers=[cipher.value for cipher in ssl_ciphers] or None,
         ssl_ca=ssl_ca,
         ssl_crl=ssl_crl,
         ssl_client_verify=ssl_client_verify,
