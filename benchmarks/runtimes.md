@@ -4,7 +4,7 @@
 
 ## Python runtimes
 
-Run at: Wed 16 Dec 2026, 17:07    
+Run at: Mon 28 Dec 2026, 21:03    
 Environment: AMD Ryzen 7 5700X @ Gentoo Linux 6.18.65 (CPUs: 16)    
 Python version: 3.14    
 Granian version: 3.0.0
@@ -25,36 +25,36 @@ The *io* benchmark consists of an HTTP GET request waiting 10ms before returning
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| ASGI asyncio get 10KB (c128) | 937029 | 93681 | 1.365ms | 2.344ms |
-| ASGI asyncio echo 10KB (iter) (c128) | 335389 | 33542 | 3.814ms | 5.48ms |
-| ASGI asyncio io 10ms (c960) | 628350 | 62884 | 15.26ms | 24.538ms |
-| ASGI trio get 10KB (c128) | 565340 | 56527 | 2.263ms | 4.065ms |
-| ASGI trio echo 10KB (iter) (c128) | 180710 | 18079 | 7.08ms | 9.432ms |
-| ASGI trio io 10ms (c960) | 306137 | 30681 | 31.309ms | 42.938ms |
+| ASGI asyncio get 10KB (c128) | 958755 | 95843 | 1.334ms | 2.309ms |
+| ASGI asyncio echo 10KB (iter) (c128) | 327841 | 32785 | 3.903ms | 5.637ms |
+| ASGI asyncio io 10ms (c960) | 603614 | 60411 | 15.885ms | 24.535ms |
+| ASGI trio get 10KB (c128) | 595740 | 59570 | 2.147ms | 3.941ms |
+| ASGI trio echo 10KB (iter) (c128) | 182928 | 18301 | 6.993ms | 9.062ms |
+| ASGI trio io 10ms (c960) | 304444 | 30510 | 31.453ms | 45.993ms |
 
 
 #### RSGI
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| RSGI asyncio get 10KB (c128) | 789056 | 78899 | 1.621ms | 2.565ms |
-| RSGI asyncio echo 10KB (iter) (c128) | 277029 | 27702 | 4.618ms | 6.77ms |
-| RSGI asyncio io 10ms (c960) | 554588 | 55517 | 17.289ms | 23.372ms |
-| RSGI trio get 10KB (c128) | 518458 | 51845 | 2.468ms | 4.032ms |
-| RSGI trio echo 10KB (iter) (c128) | 163816 | 16389 | 7.808ms | 10.7ms |
-| RSGI trio io 10ms (c960) | 278473 | 27915 | 34.397ms | 46.909ms |
+| RSGI asyncio get 10KB (c128) | 783210 | 78314 | 1.633ms | 2.465ms |
+| RSGI asyncio echo 10KB (iter) (c128) | 270092 | 27009 | 4.737ms | 6.735ms |
+| RSGI asyncio io 10ms (c960) | 544124 | 54454 | 17.623ms | 23.623ms |
+| RSGI trio get 10KB (c128) | 500393 | 50043 | 2.556ms | 3.641ms |
+| RSGI trio echo 10KB (iter) (c128) | 153642 | 15373 | 8.327ms | 11.611ms |
+| RSGI trio io 10ms (c960) | 260687 | 26140 | 36.752ms | 48.563ms |
 
 
 #### WSGI
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| WSGI threading get 10KB (c128) | 661886 | 66178 | 1.932ms | 9.678ms |
-| WSGI threading echo 10KB (iter) (c128) | 316032 | 31609 | 4.047ms | 15.418ms |
-| WSGI threading io 10ms (c960) | 396947 | 39756 | 24.141ms | 65.479ms |
-| WSGI gevent get 10KB (c128) | 514184 | 51418 | 2.488ms | 3.719ms |
-| WSGI gevent echo 10KB (iter) (c128) | 280562 | 28060 | 4.56ms | 6.829ms |
-| WSGI gevent io 10ms (c960) | 407265 | 40788 | 23.538ms | 31.98ms |
+| WSGI threading get 10KB (c128) | 741665 | 74158 | 1.724ms | 8.687ms |
+| WSGI threading echo 10KB (iter) (c128) | 341410 | 34143 | 3.746ms | 14.56ms |
+| WSGI threading io 10ms (c960) | 436758 | 43732 | 21.947ms | 55.219ms |
+| WSGI gevent get 10KB (c128) | 579530 | 57945 | 2.207ms | 3.158ms |
+| WSGI gevent echo 10KB (iter) (c128) | 298211 | 29825 | 4.29ms | 6.068ms |
+| WSGI gevent io 10ms (c960) | 449376 | 44994 | 21.334ms | 30.142ms |
 
 
 #### RSGI and WSGI on threads
@@ -63,12 +63,12 @@ Comparison between synchronous RSGI and WSGI applications on the threading runti
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| RSGI threading get 10KB (c128) | 1301278 | 130092 | 0.982ms | 5.916ms |
-| RSGI threading echo 10KB (iter) (c128) | 242861 | 24292 | 5.267ms | 5.756ms |
-| RSGI threading io 10ms (c960) | 684593 | 68494 | 14.008ms | 24.777ms |
-| WSGI threading get 10KB (c128) | 661886 | 66178 | 1.932ms | 9.678ms |
-| WSGI threading echo 10KB (iter) (c128) | 316032 | 31609 | 4.047ms | 15.418ms |
-| WSGI threading io 10ms (c960) | 396947 | 39756 | 24.141ms | 65.479ms |
+| RSGI threading get 10KB (c128) | 1298984 | 129860 | 0.984ms | 5.919ms |
+| RSGI threading echo 10KB (iter) (c128) | 242465 | 24255 | 5.275ms | 5.759ms |
+| RSGI threading io 10ms (c960) | 687228 | 68755 | 13.954ms | 24.544ms |
+| WSGI threading get 10KB (c128) | 741665 | 74158 | 1.724ms | 8.687ms |
+| WSGI threading echo 10KB (iter) (c128) | 341410 | 34143 | 3.746ms | 14.56ms |
+| WSGI threading io 10ms (c960) | 436758 | 43732 | 21.947ms | 55.219ms |
 
 
 ### Free-threaded
@@ -80,25 +80,25 @@ The tonio runtime is run with `--runtime-threads 4` and `--py-runtime-threads 2`
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| ASGI asyncio get 10KB (c128) | 1799651 | 179882 | 0.71ms | 1.2ms |
-| ASGI asyncio echo 10KB (iter) (c128) | 820627 | 82049 | 1.558ms | 3.185ms |
-| ASGI asyncio io 10ms (c960) | 863386 | 86366 | 11.108ms | 12.482ms |
-| ASGI tonio get 10KB (c128) | 2413315 | 241170 | 0.529ms | 0.831ms |
-| ASGI tonio echo 10KB (iter) (c128) | 1185036 | 118468 | 1.079ms | 1.543ms |
-| ASGI tonio io 10ms (c960) | 843049 | 84338 | 11.377ms | 12.064ms |
+| ASGI asyncio get 10KB (c128) | 1776490 | 177593 | 0.719ms | 1.013ms |
+| ASGI asyncio echo 10KB (iter) (c128) | 826031 | 82579 | 1.548ms | 3.118ms |
+| ASGI asyncio io 10ms (c960) | 864995 | 86532 | 11.087ms | 12.288ms |
+| ASGI tonio get 10KB (c128) | 2437859 | 243606 | 0.524ms | 0.849ms |
+| ASGI tonio echo 10KB (iter) (c128) | 1247968 | 124750 | 1.024ms | 1.506ms |
+| ASGI tonio io 10ms (c960) | 841587 | 84181 | 11.395ms | 12.107ms |
 
 
 #### RSGI
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| RSGI asyncio get 10KB (c128) | 2511220 | 250979 | 0.509ms | 0.877ms |
-| RSGI asyncio echo 10KB (iter) (c128) | 968053 | 96788 | 1.321ms | 2.263ms |
-| RSGI asyncio io 10ms (c960) | 852458 | 85270 | 11.252ms | 12.69ms |
-| RSGI tonio-colored get 10KB (c128) | 3524139 | 352272 | 0.362ms | 0.579ms |
-| RSGI tonio-colored echo 10KB (iter) (c128) | 1337301 | 133689 | 0.956ms | 1.525ms |
-| RSGI tonio-colored io 10ms (c960) | 869479 | 86976 | 11.031ms | 11.691ms |
-| RSGI tonio-gen get 10KB (c128) | 3648434 | 364697 | 0.35ms | 0.573ms |
-| RSGI tonio-gen echo 10KB (iter) (c128) | 1177350 | 117694 | 1.086ms | 1.665ms |
-| RSGI tonio-gen io 10ms (c960) | 900652 | 90087 | 10.649ms | 10.846ms |
+| RSGI asyncio get 10KB (c128) | 2541702 | 253988 | 0.502ms | 0.877ms |
+| RSGI asyncio echo 10KB (iter) (c128) | 1049503 | 104917 | 1.218ms | 2.216ms |
+| RSGI asyncio io 10ms (c960) | 854445 | 85469 | 11.225ms | 12.641ms |
+| RSGI tonio-colored get 10KB (c128) | 3391304 | 338993 | 0.377ms | 0.6ms |
+| RSGI tonio-colored echo 10KB (iter) (c128) | 1343386 | 134281 | 0.952ms | 1.489ms |
+| RSGI tonio-colored io 10ms (c960) | 886710 | 88698 | 10.817ms | 11.6ms |
+| RSGI tonio-gen get 10KB (c128) | 3641062 | 363961 | 0.351ms | 0.577ms |
+| RSGI tonio-gen echo 10KB (iter) (c128) | 1250337 | 124987 | 1.022ms | 1.603ms |
+| RSGI tonio-gen io 10ms (c960) | 870268 | 87061 | 11.021ms | 11.697ms |
 

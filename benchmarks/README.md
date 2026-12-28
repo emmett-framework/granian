@@ -2,7 +2,7 @@
 
 
 
-Run at: Wed 16 Dec 2026, 18:22    
+Run at: Mon 28 Dec 2026, 19:50    
 Environment: AMD Ryzen 7 5700X @ Gentoo Linux 6.18.65 (CPUs: 16)    
 Python version: 3.14    
 Granian version: 3.0.0
@@ -27,10 +27,10 @@ RSGI plain text response comparison using protocol `response_str` and `response_
 
 | Type | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| bytes 10B (c64) | 2612367 | 261083 | 0.244ms | 0.402ms |
-| str 10B (c64) | 2644031 | 264224 | 0.241ms | 0.386ms |
-| bytes 100KB (c64) | 1024576 | 102437 | 0.623ms | 1.002ms |
-| str 100KB (c64) | 1034566 | 103425 | 0.617ms | 0.959ms |
+| bytes 10B (c64) | 2753599 | 275184 | 0.232ms | 0.371ms |
+| str 10B (c64) | 2657223 | 265571 | 0.24ms | 0.392ms |
+| bytes 100KB (c64) | 1067573 | 106709 | 0.598ms | 0.959ms |
+| str 100KB (c64) | 1082256 | 108181 | 0.59ms | 0.918ms |
 
 
 ## Interfaces
@@ -42,15 +42,15 @@ The 32KB GET test streams the response in 4KB chunks.
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| RSGI get 1KB (c128) | 2743744 | 274223 | 0.466ms | 0.731ms |
-| RSGI echo 1KB (c128) | 1678191 | 167752 | 0.762ms | 1.185ms |
-| RSGI get 32KB (stream) (c128) | 915540 | 91535 | 1.397ms | 2.052ms |
-| ASGI get 1KB (c128) | 1674486 | 167401 | 0.763ms | 1.132ms |
-| ASGI echo 1KB (c128) | 1045587 | 104533 | 1.223ms | 1.805ms |
-| ASGI get 32KB (stream) (c128) | 782191 | 78200 | 1.635ms | 2.556ms |
-| WSGI get 1KB (c64) | 2926964 | 292547 | 0.218ms | 0.356ms |
-| WSGI echo 1KB (c64) | 2709651 | 270798 | 0.235ms | 0.433ms |
-| WSGI get 32KB (stream) (c64) | 733288 | 73314 | 0.872ms | 1.296ms |
+| RSGI get 1KB (c128) | 2798119 | 279640 | 0.457ms | 0.717ms |
+| RSGI echo 1KB (c128) | 1615061 | 161450 | 0.792ms | 1.194ms |
+| RSGI get 32KB (stream) (c128) | 971809 | 97160 | 1.316ms | 1.875ms |
+| ASGI get 1KB (c128) | 1652321 | 165187 | 0.774ms | 1.132ms |
+| ASGI echo 1KB (c128) | 1098290 | 109780 | 1.164ms | 1.654ms |
+| ASGI get 32KB (stream) (c128) | 797348 | 79724 | 1.604ms | 2.513ms |
+| WSGI get 1KB (c64) | 2788362 | 278694 | 0.229ms | 0.377ms |
+| WSGI echo 1KB (c64) | 2644788 | 264307 | 0.241ms | 0.45ms |
+| WSGI get 32KB (stream) (c64) | 748783 | 74857 | 0.853ms | 1.215ms |
 
 
 ## HTTP/2
@@ -61,10 +61,10 @@ HTTP/2 tests are run with `--http 2`.
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| HTTP/1 get 1KB (c128) | 2703815 | 270225 | 0.473ms | 0.742ms |
-| HTTP/1 echo 1KB (c128) | 1675178 | 167468 | 0.763ms | 1.146ms |
-| HTTP/2 get 1KB (c128) | 2441100 | 243932 | 2.096ms | 3.316ms |
-| HTTP/2 echo 1KB (c128) | 1609011 | 160849 | 3.18ms | 4.982ms |
+| HTTP/1 get 1KB (c128) | 2777364 | 277594 | 0.46ms | 0.716ms |
+| HTTP/1 echo 1KB (c128) | 1669220 | 166868 | 0.766ms | 1.164ms |
+| HTTP/2 get 1KB (c128) | 2374539 | 237304 | 2.155ms | 3.437ms |
+| HTTP/2 echo 1KB (c128) | 1593010 | 159249 | 3.212ms | 5.103ms |
 
 
 ## File responses
@@ -76,9 +76,9 @@ Tests are run with `--runtime-blocking-threads 1`.
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
-| RSGI (c128) | 915148 | 91501 | 1.397ms | 2.038ms |
-| ASGI (c128) | 416043 | 41605 | 3.075ms | 4.274ms |
-| ASGI pathsend (c128) | 939266 | 93917 | 1.361ms | 1.9ms |
+| RSGI (c128) | 946247 | 94610 | 1.351ms | 1.818ms |
+| ASGI (c128) | 429516 | 42949 | 2.978ms | 4.038ms |
+| ASGI pathsend (c128) | 928373 | 92820 | 1.377ms | 1.939ms |
 
 
 ### Other benchmarks
