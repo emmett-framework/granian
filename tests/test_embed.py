@@ -1,7 +1,7 @@
 import asyncio
 
-import httpx
 import pytest
+from punkreq import asyncio as punkreq
 
 from granian._granian import BUILD_GIL
 from granian.server.embed.asyncio import Server as EmbeddedGranian
@@ -28,9 +28,9 @@ def test_embed_server(loop, server_port, embed_server):
     async def client():
         await asyncio.sleep(1.5)
 
-        h = httpx.AsyncClient()
         try:
-            data['res'] = await h.get(f'http://localhost:{server_port}')
+            data['res'] = await punkreq.get(f'http://localhost:{server_port}')
+            data['text'] = await data['res'].text()
         finally:
             embed_server.stop()
 
@@ -38,6 +38,6 @@ def test_embed_server(loop, server_port, embed_server):
     loop.run_until_complete(client())
 
     assert data['res'].status_code == 200
-    assert data['res'].text == 'hello'
+    assert data['text'] == 'hello'
 
     loop.run_until_complete(server_task)

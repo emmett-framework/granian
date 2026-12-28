@@ -3,9 +3,9 @@ import pathlib
 import socket
 import ssl
 
-import httpx
 import pytest
 import websockets
+from punkreq import asyncio as punkreq
 
 
 @pytest.mark.asyncio
@@ -35,10 +35,11 @@ async def test_tls_protocol(server_tls, runtime_mode, tls_scope):
 @pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
 async def test_http_scope(server_tls, runtime_mode):
     async with server_tls(runtime_mode, ws=False) as port:
-        res = httpx.get(f'https://localhost:{port}/info?test=true', verify=False)
+        res = await punkreq.get(f'https://localhost:{port}/info?test=true', verify=False)
+        await res.read()
 
     assert res.status_code == 200
-    data = res.json()
+    data = await res.json()
     assert data['scheme'] == 'https'
 
 
@@ -75,8 +76,9 @@ async def test_rsgi_ws_scope(rsgi_server, runtime_mode):
 @pytest.mark.asyncio
 async def test_tls_encrypted_key(rsgi_server):
     async with rsgi_server('st', ws=False, tls='private') as port:
-        res = httpx.get(f'https://localhost:{port}/info?test=true', verify=False)
+        res = await punkreq.get(f'https://localhost:{port}/info?test=true', verify=False)
+        await res.read()
 
     assert res.status_code == 200
-    data = res.json()
+    data = await res.json()
     assert data['scheme'] == 'https'

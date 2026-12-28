@@ -2,8 +2,8 @@ import os
 import platform
 from pathlib import Path
 
-import httpx
 import pytest
+from punkreq import asyncio as punkreq
 
 
 RANGE_FILE_CONTENT = '0123456789'
@@ -14,12 +14,13 @@ RANGE_FILE_CONTENT = '0123456789'
 @pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
 async def test_scope(rsgi_server, runtime_mode):
     async with rsgi_server(runtime_mode, ws=False) as port:
-        res = httpx.get(f'http://localhost:{port}/info?test=true')
+        res = await punkreq.get(f'http://localhost:{port}/info?test=true')
+        await res.read()
 
     assert res.status_code == 200
     assert res.headers['content-type'] == 'application/json'
 
-    data = res.json()
+    data = await res.json()
     assert data['proto'] == 'http'
     assert data['http_version'] == '1.1'
     assert data['rsgi_version'] == '2.0'
@@ -35,10 +36,11 @@ async def test_scope(rsgi_server, runtime_mode):
 @pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
 async def test_body(rsgi_server, runtime_mode):
     async with rsgi_server(runtime_mode, ws=False) as port:
-        res = httpx.post(f'http://localhost:{port}/echo', content='test')
+        res = await punkreq.post(f'http://localhost:{port}/echo', content='test')
+        await res.read()
 
     assert res.status_code == 200
-    assert res.text == 'test'
+    assert await res.text() == 'test'
 
 
 @pytest.mark.asyncio
@@ -47,10 +49,11 @@ async def test_body(rsgi_server, runtime_mode):
 async def test_body_large(rsgi_server, runtime_mode):
     data = ''.join([f'{idx}test'.zfill(8) for idx in range(0, 5000)])
     async with rsgi_server(runtime_mode, ws=False) as port:
-        res = httpx.post(f'http://localhost:{port}/echo', content=data)
+        res = await punkreq.post(f'http://localhost:{port}/echo', content=data)
+        await res.read()
 
     assert res.status_code == 200
-    assert res.text == data
+    assert await res.text() == data
 
 
 @pytest.mark.asyncio
@@ -59,10 +62,11 @@ async def test_body_large(rsgi_server, runtime_mode):
 async def test_body_stream_req(rsgi_server, runtime_mode):
     data = ''.join([f'{idx}test'.zfill(8) for idx in range(0, 5000)])
     async with rsgi_server(runtime_mode, ws=False) as port:
-        res = httpx.post(f'http://localhost:{port}/echos', content=data)
+        res = await punkreq.post(f'http://localhost:{port}/echos', content=data)
+        await res.read()
 
     assert res.status_code == 200
-    assert res.text == data
+    assert await res.text() == data
 
 
 @pytest.mark.asyncio
@@ -70,17 +74,19 @@ async def test_body_stream_req(rsgi_server, runtime_mode):
 @pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
 async def test_body_stream_res(rsgi_server, runtime_mode):
     async with rsgi_server(runtime_mode, ws=False) as port:
-        res = httpx.get(f'http://localhost:{port}/stream')
+        res = await punkreq.get(f'http://localhost:{port}/stream')
+        await res.read()
 
     assert res.status_code == 200
-    assert res.text == 'test' * 3
+    assert await res.text() == 'test' * 3
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
 async def test_file(asgi_server, runtime_mode):
     async with asgi_server(runtime_mode, ws=False) as port:
-        res = httpx.get(f'http://localhost:{port}/file')
+        res = await punkreq.get(f'http://localhost:{port}/file')
+        await res.read()
 
     assert res.status_code == 200
     assert res.headers['content-type'] == 'image/png'
@@ -97,14 +103,15 @@ async def test_file_range(rsgi_server, runtime_mode, file_range, tmp_path: Path)
 
     start, end = file_range
     async with rsgi_server(runtime_mode, ws=False) as port:
-        res = httpx.get(
+        res = await punkreq.get(
             f'http://localhost:{port}/file_range',
             headers=[('file-path', str(temp_file)), ('range', f'bytes={start}-{end - 1}')],
         )
+        await res.read()
         assert res.status_code == 206
         assert res.headers['content-range'] == f'bytes {start}-{end - 1}/10'
         assert res.headers['content-length'] == f'{end - start}'
-        assert res.text == RANGE_FILE_CONTENT[start:end]
+        assert await res.text() == RANGE_FILE_CONTENT[start:end]
 
 
 @pytest.mark.asyncio
@@ -115,13 +122,14 @@ async def test_file_range_exceeding(rsgi_server, runtime_mode, tmp_path: Path):
         f.write(RANGE_FILE_CONTENT)
 
     async with rsgi_server(runtime_mode, ws=False) as port:
-        res = httpx.get(
+        res = await punkreq.get(
             f'http://localhost:{port}/file_range', headers=[('file-path', str(temp_file)), ('range', 'bytes=0-20')]
         )
+        await res.read()
         assert res.status_code == 206
         assert res.headers['content-range'] == 'bytes 0-9/10'
         assert res.headers['content-length'] == '10'
-        assert res.text == RANGE_FILE_CONTENT
+        assert await res.text() == RANGE_FILE_CONTENT
 
 
 @pytest.mark.asyncio
@@ -132,16 +140,18 @@ async def test_file_range_unsatisfiable(rsgi_server, runtime_mode, tmp_path: Pat
         f.write(RANGE_FILE_CONTENT)
 
     async with rsgi_server(runtime_mode, ws=False) as port:
-        res = httpx.get(
+        res = await punkreq.get(
             f'http://localhost:{port}/file_range', headers=[('file-path', str(temp_file)), ('range', 'bytes=10-20')]
         )
+        await res.read()
         assert res.status_code == 416
         assert res.headers['content-range'] == 'bytes */10'
         assert res.headers['4xx-reason'] == 'out'
 
-        res = httpx.get(
+        res = await punkreq.get(
             f'http://localhost:{port}/file_range', headers=[('file-path', str(temp_file)), ('range', 'bytes=8-4')]
         )
+        await res.read()
         assert res.status_code == 416
         assert res.headers['content-range'] == 'bytes */10'
         assert res.headers['4xx-reason'] == 'invalid'
@@ -152,6 +162,7 @@ async def test_file_range_unsatisfiable(rsgi_server, runtime_mode, tmp_path: Pat
 @pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
 async def test_app_error(rsgi_server, runtime_mode):
     async with rsgi_server(runtime_mode, ws=False) as port:
-        res = httpx.get(f'http://localhost:{port}/err_app')
+        res = await punkreq.get(f'http://localhost:{port}/err_app')
+        await res.read()
 
     assert res.status_code == 500

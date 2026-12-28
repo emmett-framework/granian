@@ -1,14 +1,16 @@
 import asyncio
 import multiprocessing as mp
 import os
+import ssl
 import stat
 import sys
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 
-import httpx
 import pytest
+from httpunk.asyncio import H1ClientProtocol
+from punkreq.asyncio import Client
 
 from granian import Granian
 from granian._granian import BUILD_GIL
@@ -81,10 +83,25 @@ def server_tls(request):
     return partial(_server, request.param, tls=True)
 
 
+async def _uds_connector(origin):
+    kwargs = {}
+    if origin.scheme == 'https':
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        context.set_alpn_protocols(['http/1.1'])
+        kwargs = {'ssl': context, 'server_hostname': origin.host}
+
+    _, protocol = await asyncio.get_running_loop().create_unix_connection(
+        lambda: H1ClientProtocol(authority=origin.authority), 'granian.sock', **kwargs
+    )
+    return await protocol.ready()
+
+
 @pytest.fixture(scope='function')
-def http_client():
-    transport = httpx.HTTPTransport(uds='granian.sock', verify=False)
-    return httpx.Client(transport=transport)
+async def http_client():
+    async with Client(connector=_uds_connector) as client:
+        yield client
 
 
 @pytest.mark.asyncio
@@ -93,12 +110,13 @@ def http_client():
 @pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
 async def test_asgi(asgi_server, runtime_mode, http_client):
     async with asgi_server(runtime_mode, ws=False):
-        res = http_client.get('http://granian/info?test=true')
+        res = await http_client.get('http://granian/info?test=true')
+        await res.read()
 
     assert res.status_code == 200
     assert res.headers['content-type'] == 'application/json'
 
-    data = res.json()
+    data = await res.json()
     assert data['asgi'] == {'version': '3.0', 'spec_version': '2.3'}
     assert data['type'] == 'http'
     assert data['http_version'] == '1.1'
@@ -117,12 +135,13 @@ async def test_asgi(asgi_server, runtime_mode, http_client):
 @pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
 async def test_rsgi(rsgi_server, runtime_mode, http_client):
     async with rsgi_server(runtime_mode, ws=False):
-        res = http_client.get('http://granian/info?test=true')
+        res = await http_client.get('http://granian/info?test=true')
+        await res.read()
 
     assert res.status_code == 200
     assert res.headers['content-type'] == 'application/json'
 
-    data = res.json()
+    data = await res.json()
     assert data['proto'] == 'http'
     assert data['http_version'] == '1.1'
     assert data['rsgi_version'] == '2.0'
@@ -141,14 +160,15 @@ async def test_rsgi(rsgi_server, runtime_mode, http_client):
 async def test_wsgi(wsgi_server, runtime_mode, http_client):
     payload = 'body_payload'
     async with wsgi_server(runtime_mode):
-        res = http_client.post(
+        res = await http_client.post(
             'http://granian/info?test=true', content=payload, headers=[('test', 'val1'), ('test', 'val2')]
         )
+        await res.read()
 
     assert res.status_code == 200
     assert res.headers['content-type'] == 'application/json'
 
-    data = res.json()
+    data = await res.json()
     assert data['scheme'] == 'http'
     assert data['method'] == 'POST'
     assert data['path'] == '/info'
@@ -164,10 +184,11 @@ async def test_wsgi(wsgi_server, runtime_mode, http_client):
 @pytest.mark.parametrize('runtime_mode', ['mt', 'st'])
 async def test_https(server_tls, runtime_mode, http_client):
     async with server_tls(runtime_mode, ws=False):
-        res = http_client.get('https://granian/info?test=true')
+        res = await http_client.get('https://granian/info?test=true')
+        await res.read()
 
     assert res.status_code == 200
-    data = res.json()
+    data = await res.json()
     assert data['scheme'] == 'https'
 
 

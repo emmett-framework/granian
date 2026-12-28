@@ -1,9 +1,4 @@
 try:
-    import anyio
-except ImportError:
-    anyio = None
-
-try:
     import dotenv
 except ImportError:
     dotenv = None

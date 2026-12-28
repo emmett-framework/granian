@@ -75,7 +75,7 @@ lint = [
     'ruff~=0.15.0',
 ]
 test = [
-    'httpx~=0.28',
+    'punkreq~=0.4',
     'pytest~=9.0',
     'pytest-asyncio~=1.3',
     'websockets~=16.0',
