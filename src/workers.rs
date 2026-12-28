@@ -9,7 +9,7 @@ use super::asgi::serve::ASGIWorker;
 use super::metrics;
 use super::rsgi::serve::RSGIWorker;
 use super::tls::{
-    load_certs as tls_load_certs, load_crls as tls_load_crls, load_private_key as tls_load_pkey,
+    build_crypto_provider, load_certs as tls_load_certs, load_crls as tls_load_crls, load_private_key as tls_load_pkey,
     resolve_protocol_versions,
 };
 use super::wsgi::serve::WSGIWorker;
@@ -117,6 +117,7 @@ pub(crate) struct WorkerTlsConfig {
     cert: String,
     key: (String, Option<String>),
     proto: String,
+    ciphers: Option<Vec<String>>,
     ca: Option<String>,
     crl: Vec<String>,
     client_verify: bool,
@@ -146,6 +147,7 @@ impl WorkerConfig {
         ssl_key: Option<String>,
         ssl_key_password: Option<String>,
         ssl_protocol_min: &str,
+        ssl_ciphers: Option<Vec<String>>,
         ssl_ca: Option<String>,
         ssl_crl: Vec<String>,
         ssl_client_verify: bool,
@@ -156,6 +158,7 @@ impl WorkerConfig {
                 cert: ssl_cert.unwrap(),
                 key: (ssl_key.unwrap(), ssl_key_password),
                 proto: ssl_protocol_min.into(),
+                ciphers: ssl_ciphers,
                 ca: ssl_ca,
                 crl: ssl_crl,
                 client_verify: ssl_client_verify,
@@ -208,7 +211,11 @@ impl WorkerConfig {
     pub fn tls_cfg(&self) -> tls_listener::rustls::rustls::ServerConfig {
         let opts = self.tls_opts.as_ref().unwrap();
         let tls_protos = resolve_protocol_versions(&opts.proto);
+        let provider = Arc::new(build_crypto_provider(opts.ciphers.as_deref()));
 
+        let cfg_builder = tls_listener::rustls::rustls::ServerConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&tls_protos)
+            .expect("invalid SSL protocol/cipher configuration");
         let cfg_builder = match &opts.ca {
             Some(ca) => {
                 let cas = tls_load_certs(ca.clone());
@@ -218,23 +225,25 @@ impl WorkerConfig {
                 }
                 let crls = tls_load_crls(opts.crl.iter());
                 let verifier = match opts.client_verify {
-                    true => tls_listener::rustls::rustls::server::WebPkiClientVerifier::builder(client_auth_cas.into())
-                        .with_crls(crls)
-                        .build()
-                        .unwrap(),
-                    false => {
-                        tls_listener::rustls::rustls::server::WebPkiClientVerifier::builder(client_auth_cas.into())
-                            .with_crls(crls)
-                            .allow_unauthenticated()
-                            .build()
-                            .unwrap()
-                    }
+                    true => tls_listener::rustls::rustls::server::WebPkiClientVerifier::builder_with_provider(
+                        client_auth_cas.into(),
+                        provider.clone(),
+                    )
+                    .with_crls(crls)
+                    .build()
+                    .unwrap(),
+                    false => tls_listener::rustls::rustls::server::WebPkiClientVerifier::builder_with_provider(
+                        client_auth_cas.into(),
+                        provider.clone(),
+                    )
+                    .with_crls(crls)
+                    .allow_unauthenticated()
+                    .build()
+                    .unwrap(),
                 };
-                tls_listener::rustls::rustls::ServerConfig::builder_with_protocol_versions(&tls_protos)
-                    .with_client_cert_verifier(verifier)
+                cfg_builder.with_client_cert_verifier(verifier)
             }
-            None => tls_listener::rustls::rustls::ServerConfig::builder_with_protocol_versions(&tls_protos)
-                .with_no_client_auth(),
+            None => cfg_builder.with_no_client_auth(),
         };
         let mut cfg = cfg_builder
             .with_single_cert(
@@ -247,6 +256,9 @@ impl WorkerConfig {
             "2" => vec![b"h2".to_vec()],
             _ => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
         };
+        if opts.ciphers.is_some() {
+            cfg.ignore_client_order = true;
+        }
         cfg
     }
 }

@@ -16,7 +16,7 @@ from .._granian import MetricsAggregator, MetricsExporter, WorkerSignal
 from .._imports import dotenv, setproctitle, watchfiles
 from .._internal import build_env_loader, load_target
 from .._signals import set_main_signals
-from ..constants import HTTPModes, Interfaces, Loops, PyRuntimes, RuntimeModes, SSLProtocols
+from ..constants import HTTPModes, Interfaces, Loops, PyRuntimes, RuntimeModes, SSLCipherSuites, SSLProtocols
 from ..errors import ConfigurationError, PidFileError
 from ..http import HTTP1Settings, HTTP2Settings
 from ..log import DEFAULT_ACCESSLOG_FMT, LogLevels, configure_logging, logger
@@ -121,6 +121,7 @@ class AbstractServer(Generic[WT]):
         ssl_key: Path | None = None,
         ssl_key_password: str | None = None,
         ssl_protocol_min: SSLProtocols = SSLProtocols.tls13,
+        ssl_ciphers: Sequence[SSLCipherSuites | str] | None = None,
         ssl_ca: Path | None = None,
         ssl_crl: list[Path] | None = None,
         ssl_client_verify: bool = False,
@@ -237,7 +238,14 @@ class AbstractServer(Generic[WT]):
                 (str(static_path_expires) if static_path_expires else None),
             )
         self.build_ssl_context(
-            ssl_cert, ssl_key, ssl_key_password, ssl_protocol_min, ssl_ca, ssl_crl or [], ssl_client_verify
+            ssl_cert,
+            ssl_key,
+            ssl_key_password,
+            ssl_protocol_min,
+            ssl_ciphers,
+            ssl_ca,
+            ssl_crl or [],
+            ssl_client_verify,
         )
         self._ssp = None
         self._shd = None
@@ -286,12 +294,13 @@ class AbstractServer(Generic[WT]):
         key: Path | None,
         password: str | None,
         proto: SSLProtocols,
+        ciphers: Sequence[SSLCipherSuites | str] | None,
         ca: Path | None,
         crl: list[Path],
         client_verify: bool,
     ):
         if not (cert and key):
-            self.ssl_ctx = (False, None, None, None, str(proto), None, [], False)
+            self.ssl_ctx = (False, None, None, None, str(proto), None, None, [], False)
             return
         # uneeded?
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -300,12 +309,26 @@ class AbstractServer(Generic[WT]):
         if client_verify and not ca:
             logger.error('SSL client verification requires a CA certificate')
             raise ConfigurationError('ssl_client_verify')
+        if ciphers is not None:
+            try:
+                ciphers = [SSLCipherSuites(cipher) for cipher in ciphers]
+            except ValueError as exc:
+                logger.error(f'Invalid SSL cipher suite: {exc}')
+                raise ConfigurationError('ssl_ciphers')
+            if not ciphers:
+                logger.error('SSL cipher suites cannot be empty')
+                raise ConfigurationError('ssl_ciphers')
+            if proto == SSLProtocols.tls13 and not any(cipher.is_tls13 for cipher in ciphers):
+                logger.error('TLS 1.3 requires at least one TLS 1.3 cipher suite')
+                raise ConfigurationError('ssl_ciphers')
+            ciphers = [cipher.value for cipher in ciphers]
         self.ssl_ctx = (
             True,
             str(cert.absolute()),
             str(key.absolute()),
             password,
             str(proto),
+            ciphers,
             str(ca.absolute()) if ca else None,
             [str(item.absolute()) for item in crl],
             client_verify,

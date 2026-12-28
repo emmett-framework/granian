@@ -17,6 +17,7 @@ from ..common import (
     HTTPModes,
     Interfaces,
     LogLevels,
+    SSLCipherSuites,
     SSLProtocols,
     logger,
 )
@@ -49,6 +50,7 @@ class AbstractEmbedServer(AbstractServer[WT]):
         ssl_key: Path | None = None,
         ssl_key_password: str | None = None,
         ssl_protocol_min: SSLProtocols = SSLProtocols.tls13,
+        ssl_ciphers: Sequence[SSLCipherSuites | str] | None = None,
         ssl_ca: Path | None = None,
         ssl_crl: list[Path] | None = None,
         ssl_client_verify: bool = False,
@@ -85,6 +87,7 @@ class AbstractEmbedServer(AbstractServer[WT]):
             ssl_key=ssl_key,
             ssl_key_password=ssl_key_password,
             ssl_protocol_min=ssl_protocol_min,
+            ssl_ciphers=ssl_ciphers,
             ssl_ca=ssl_ca,
             ssl_crl=ssl_crl,
             ssl_client_verify=ssl_client_verify,

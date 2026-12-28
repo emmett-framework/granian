@@ -3,4 +3,4 @@ class WebsocketMessage:
     data: bytes | str
 
 
-SSLCtx = tuple[bool, str | None, str | None, str | None, str, str | None, list[str], bool]
+SSLCtx = tuple[bool, str | None, str | None, str | None, str, list[str] | None, str | None, list[str], bool]

@@ -301,6 +301,9 @@ Options:
                                   Set the minimum supported protocol for SSL
                                   connections.  [env var:
                                   GRANIAN_SSL_PROTOCOL_MIN; default: (tls1.3)]
+  --ssl-ciphers CIPHER            Set the supported SSL cipher suites (rustls
+                                  names), in preference order.  [env var:
+                                  GRANIAN_SSL_CIPHERS]
   --ssl-ca FILE                   Root SSL cerificate file for client
                                   verification  [env var: GRANIAN_SSL_CA]
   --ssl-crl FILE                  SSL CRL file(s)  [env var: GRANIAN_SSL_CRL]

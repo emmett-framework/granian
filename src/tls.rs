@@ -6,6 +6,7 @@ use tls_listener::{
         TlsAcceptor,
         rustls::{
             SupportedProtocolVersion,
+            crypto::{CryptoProvider, ring},
             pki_types::{
                 CertificateDer as Certificate, CertificateRevocationListDer as CRL, PrivateKeyDer as PrivateKey,
                 pem::PemObject,
@@ -24,6 +25,24 @@ pub(crate) fn resolve_protocol_versions(min_version: &str) -> Vec<&'static Suppo
         "tls1.3" => vec![&tls_version::TLS13],
         _ => unreachable!(),
     }
+}
+
+pub(crate) fn build_crypto_provider(ciphers: Option<&[String]>) -> CryptoProvider {
+    let mut provider = ring::default_provider();
+    if let Some(names) = ciphers {
+        let available = provider.cipher_suites.clone();
+        provider.cipher_suites = names
+            .iter()
+            .map(|name| {
+                available
+                    .iter()
+                    .find(|suite| suite.suite().as_str() == Some(name.as_str()))
+                    .copied()
+                    .unwrap_or_else(|| panic!("unknown SSL cipher suite: {name}"))
+            })
+            .collect();
+    }
+    provider
 }
 
 pub(crate) fn tls_tcp_listener(
