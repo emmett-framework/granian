@@ -239,7 +239,7 @@ def concurrency_proc():
 
 def concurrency_threads():
     results = {}
-    runs = [1, 2, 4]
+    runs = [1, 2]
     for interface in ['asgi', 'rsgi', 'wsgi']:
         results[interface] = {}
         for nth in runs:
@@ -255,7 +255,7 @@ def concurrency_threads():
 
 def concurrency_tonio():
     results = {}
-    runs = [(1, 2), (1, 4), (2, 2), (2, 4), (2, 6), (4, 4), (4, 6)]
+    runs = [(2, 2), (2, 4), (4, 4), (4, 6), (6, 6)]
     for interface, module in [('asgi', 'asgi_tonio'), ('rsgi', 'rsgi_tonio')]:
         results[interface] = {}
         for nth, npyth in runs:

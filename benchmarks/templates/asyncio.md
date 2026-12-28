@@ -19,10 +19,14 @@ The *io* benchmark consists of an HTTP GET request waiting 10ms before returning
 
 #### GIL
 
+![ASGI event loops (GIL)](./charts/asyncio_gil_rps.png)
+
 {{ _data = data.results["loops"] }}
 {{ include './_loops_table.tpl' }}
 
 #### Free-threaded
+
+![ASGI event loops (free-threaded)](./charts/asyncio_ft_rps.png)
 
 {{ _data = dataft.results["loops"] }}
 {{ include './_loops_table.tpl' }}

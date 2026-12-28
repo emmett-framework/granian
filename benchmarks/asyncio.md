@@ -19,6 +19,8 @@ The *io* benchmark consists of an HTTP GET request waiting 10ms before returning
 
 #### GIL
 
+![ASGI event loops (GIL)](./charts/asyncio_gil_rps.png)
+
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |
 | ASGI asyncio get 10KB (c128) | 920031 | 91993 | 1.39ms | 2.472ms |
@@ -48,6 +50,8 @@ The *io* benchmark consists of an HTTP GET request waiting 10ms before returning
 
 
 #### Free-threaded
+
+![ASGI event loops (free-threaded)](./charts/asyncio_ft_rps.png)
 
 | Request | Total requests | RPS | avg latency | p99 latency |
 | --- | --- | --- | --- | --- |

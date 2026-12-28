@@ -25,6 +25,10 @@ PALETTE = {
     'Gunicorn': '#e0882e',
     'Hypercorn': '#d1566c',
     'Uwsgi': '#7c5cbf',
+    'asyncio': '#4e6cb4',
+    'rloop': '#2f9e8f',
+    'uvloop': '#e0882e',
+    'zuvloop': '#d1566c',
 }
 FALLBACK = ['#7a6fc4', '#3f8fd6', '#c05f9e']
 
@@ -40,6 +44,9 @@ COLLAPSE = {
     'Gunicorn Gthread': 'Gunicorn',
     'Gunicorn Gevent': 'Gunicorn',
 }
+
+EVENT_LOOPS = ['asyncio', 'rloop', 'uvloop', 'zuvloop']
+
 
 CHARTS_SPEC = {
     'vs_asgi_rps': {
@@ -80,6 +87,28 @@ CHARTS_SPEC = {
         'ws': 64,
         'pin': {'Granian': 'Granian Asgi'},
     },
+    'asyncio_gil_rps': {
+        'source': 'loops.json',
+        'section': 'loops',
+        'interface': 'asgi',
+        'loops': EVENT_LOOPS,
+        'title': 'ASGI event loops (GIL)',
+        'unit': 'RPS',
+        'get': 'get 10KB',
+        'echo': 'echo 10KB (iter)',
+        'reference': 'asyncio',
+    },
+    'asyncio_ft_rps': {
+        'source': 'loops_ft.json',
+        'section': 'loops',
+        'interface': 'asgi',
+        'loops': EVENT_LOOPS,
+        'title': 'ASGI event loops (free-threaded)',
+        'unit': 'RPS',
+        'get': 'get 10KB',
+        'echo': 'echo 10KB (iter)',
+        'reference': 'asyncio',
+    },
 }
 
 
@@ -102,6 +131,18 @@ def split_key(key):
 def load_series(spec):
     with open(RESULTS / spec['source']) as f:
         data = json.load(f)
+
+    if 'interface' in spec:
+        interface_data = data['results'][spec['section']][spec['interface']]
+        ordered = []
+        for loop in spec['loops']:
+            values = {}
+            for slot in ('get', 'echo'):
+                runs = interface_data[f'{loop} {spec[slot]}']
+                c = max(runs, key=int)
+                values[slot] = runs[c]['requests']['rps']
+            ordered.append((loop, values))
+        return ordered
 
     variants = {}
     ws = spec.get('ws')
