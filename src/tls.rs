@@ -28,6 +28,7 @@ pub(crate) fn resolve_protocol_versions(min_version: &str) -> Vec<&'static Suppo
 }
 
 pub(crate) fn build_crypto_provider(ciphers: Option<&[String]>) -> CryptoProvider {
+    #[allow(deprecated)]
     let mut provider = ring::default_provider();
     if let Some(names) = ciphers {
         let available = provider.cipher_suites.clone();
