@@ -22,8 +22,8 @@ The main reasons behind Granian design are:
 Adopting Granian would thus be a good choice when:
 
 - wanting a modern, single dependency to serve both ASGI and WSGI applications
-- looking for the most performant way to serve your Python application under HTTP/2
-- you need great concurrency capabilities, especially with websockets
+- looking for [the most performant](https://github.com/emmett-framework/granian/blob/master/benchmarks/vs.md#http2) way to serve your Python application under HTTP/2
+- you need great concurrency capabilities, especially with [websockets](https://github.com/emmett-framework/granian/blob/master/benchmarks/vs.md#websockets)
 - you care about throughput more than everything else
 
 On the other hand, Granian won't be the ideal option if:
@@ -131,6 +131,8 @@ Mind that Granian also provides several extra dependencies you might be interest
 - [uvloop](https://pypi.org/project/uvloop/)
 - [winloop](https://pypi.org/project/winloop/)
 - [zuvloop](https://pypi.org/project/zuvloop/)
+
+> **Note:** on async protocols, Granian generally [performs better](https://github.com/emmett-framework/granian/blob/master/benchmarks/asyncio.md) with 3rd party event loops.
 
 You can combine the above extras to suit your needs, eg:
 
