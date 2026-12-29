@@ -57,6 +57,8 @@ jobs:
           - os: ubuntu
             platform: linux
             target: armv7
+            # rust-cross/manylinux2014-cross:armv7 ships a GCC too old for jemalloc 5.4
+            container: ghcr.io/rust-cross/manylinux_2_28-cross:armv7
             interpreter: 3.11 3.12 3.13 3.14 3.14t 3.15 3.15t
             allocator: jemalloc
           - os: ubuntu
