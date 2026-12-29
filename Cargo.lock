@@ -936,8 +936,8 @@ dependencies = [
 
 [[package]]
 name = "pyo3-log"
-version = "0.13.4"
-source = "git+https://github.com/gi0baro/pyo3-log.git?branch=relaxed-pyo3-pin#398e91fde35980054b420d405c865e7defe39a63"
+version = "0.13.5"
+source = "git+https://github.com/gi0baro/pyo3-log.git?branch=manual-drop#3b3ac1e3e532670285cfa703ac92ce8e9dafb3a6"
 dependencies = [
  "arc-swap",
  "log",
